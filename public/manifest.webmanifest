@@ -1,0 +1,17 @@
+{
+  "name": "Tide",
+  "short_name": "Tide",
+  "description": "Minimalist current tide and today's forecast.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#F7F7F5",
+  "theme_color": "#0A6C74",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
