@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GeocodingResult, MarineApiResponse } from './types/tide';
@@ -273,11 +273,15 @@ describe('App', () => {
     expect(within(hero).getByText('\u22121.00 m')).toBeInTheDocument();
 
     // Resolving the aborted stale response must not overwrite Sydney's forecast.
-    firstMarine.resolve(createMarineResponse({ amplitude: 0.4, waveHeight: 0.2 }));
-    await waitFor(() => {
-      expect(within(hero).getByText('\u22121.00 m')).toBeInTheDocument();
-      expect(cityInput).toHaveValue('Sydney');
+    await act(async () => {
+      firstMarine.resolve(createMarineResponse({ amplitude: 0.4, waveHeight: 0.2 }));
+      await firstMarine.promise;
+      await Promise.resolve();
+      await Promise.resolve();
     });
+    expect(within(hero).getByText('\u22121.00 m')).toBeInTheDocument();
+    expect(within(hero).queryByText('\u22120.20 m')).not.toBeInTheDocument();
+    expect(cityInput).toHaveValue('Sydney');
   });
 
   it('renders InlandNotice when sea_level_height_msl is all null while keeping the city bar usable', async () => {
