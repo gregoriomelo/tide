@@ -425,8 +425,8 @@ button:focus-visible {
 }
 
 .tide-curve-scrub-dot {
-  fill: var(--elevated);
-  stroke: var(--ink);
+  fill: var(--bg);
+  stroke: var(--accent);
   stroke-width: 2;
 }
 
@@ -461,8 +461,10 @@ button:focus-visible {
   border-bottom: 0;
 }
 
-.tide-timeline-row.is-past {
-  opacity: 0.56;
+.tide-timeline-row.is-past .tide-timeline-time,
+.tide-timeline-row.is-past .tide-timeline-type,
+.tide-timeline-row.is-past .tide-timeline-height {
+  color: var(--ink-muted);
 }
 
 .tide-timeline-time {
