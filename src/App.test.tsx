@@ -1,0 +1,373 @@
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { GeocodingResult, MarineApiResponse } from './types/tide';
+
+const mockGetCurrentPosition = vi.fn<
+  (timeoutMs?: number) => Promise<{ latitude: number; longitude: number }>
+>();
+const mockReverseGeocode = vi.fn<
+  (latitude: number, longitude: number, signal?: AbortSignal) => Promise<string>
+>();
+const mockFetchMarineData = vi.fn<
+  (latitude: number, longitude: number, signal?: AbortSignal) => Promise<MarineApiResponse>
+>();
+const mockSearchCities = vi.fn<
+  (query: string, signal?: AbortSignal) => Promise<GeocodingResult[]>
+>();
+
+vi.mock('./lib/api', async () => {
+  const actual = await vi.importActual<typeof import('./lib/api')>('./lib/api');
+  return {
+    ...actual,
+    getCurrentPosition: (timeoutMs?: number) => mockGetCurrentPosition(timeoutMs),
+    reverseGeocode: (latitude: number, longitude: number, signal?: AbortSignal) =>
+      mockReverseGeocode(latitude, longitude, signal),
+    fetchMarineData: (latitude: number, longitude: number, signal?: AbortSignal) =>
+      mockFetchMarineData(latitude, longitude, signal),
+    searchCities: (query: string, signal?: AbortSignal) => mockSearchCities(query, signal),
+  };
+});
+
+import { App } from './App';
+
+function createMarineResponse(options?: {
+  amplitude?: number;
+  waveHeight?: number | null;
+  allNullHeights?: boolean;
+  latitude?: number;
+  longitude?: number;
+}): MarineApiResponse {
+  const amplitude = options?.amplitude ?? 1.0;
+  const waveHeight = options?.waveHeight === undefined ? 0.8 : options.waveHeight;
+  const allNullHeights = options?.allNullHeights ?? false;
+
+  const dates = ['2026-12-25', '2026-12-26', '2026-12-27'];
+  const time: string[] = [];
+  const seaLevel: (number | null)[] = [];
+  const waves: (number | null)[] = [];
+
+  for (const date of dates) {
+    for (let hour = 0; hour < 24; hour += 1) {
+      time.push(`${date}T${String(hour).padStart(2, '0')}:00`);
+      if (allNullHeights) {
+        seaLevel.push(null);
+      } else {
+        const value = amplitude * Math.cos(((hour - 1) / 12) * 2 * Math.PI);
+        seaLevel.push(Number(value.toFixed(3)));
+      }
+      waves.push(waveHeight);
+    }
+  }
+
+  return {
+    latitude: options?.latitude ?? -22.91,
+    longitude: options?.longitude ?? -43.17,
+    utc_offset_seconds: 0,
+    timezone: 'UTC',
+    timezone_abbreviation: 'UTC',
+    hourly: {
+      time,
+      sea_level_height_msl: seaLevel,
+      wave_height: waves,
+    },
+  };
+}
+
+function createDeferred<T>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+function createMemoryStorage(): Storage {
+  const store = new Map<string, string>();
+  return {
+    get length() {
+      return store.size;
+    },
+    clear() {
+      store.clear();
+    },
+    getItem(key: string) {
+      return store.get(key) ?? null;
+    },
+    key(index: number) {
+      return Array.from(store.keys())[index] ?? null;
+    },
+    removeItem(key: string) {
+      store.delete(key);
+    },
+    setItem(key: string, value: string) {
+      store.set(key, value);
+    },
+  };
+}
+
+describe('App', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-26T09:00:00Z'));
+    Object.defineProperty(window, 'localStorage', {
+      configurable: true,
+      writable: true,
+      value: createMemoryStorage(),
+    });
+    vi.clearAllMocks();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('loads current location on mount and renders hero, curve, timeline, waves, and footnote', async () => {
+    mockGetCurrentPosition.mockResolvedValue({ latitude: -22.9068, longitude: -43.1729 });
+    mockReverseGeocode.mockResolvedValue('Rio de Janeiro, BR');
+    mockFetchMarineData.mockResolvedValue(createMarineResponse({ amplitude: 1.0, waveHeight: 0.8 }));
+
+    render(<App />);
+
+    expect(mockGetCurrentPosition).toHaveBeenCalledTimes(1);
+
+    const cityInput = await screen.findByRole('combobox', { name: 'Enter a coastal city' });
+    await waitFor(() => {
+      expect(cityInput).toHaveValue('Rio de Janeiro, BR');
+    });
+
+    expect(mockReverseGeocode).toHaveBeenCalledWith(
+      -22.9068,
+      -43.1729,
+      expect.any(AbortSignal),
+    );
+    expect(mockFetchMarineData).toHaveBeenCalledWith(
+      -22.9068,
+      -43.1729,
+      expect.any(AbortSignal),
+    );
+
+    const hero = await screen.findByRole('region', { name: 'Current tide' });
+    expect(within(hero).getByText('Rising')).toBeInTheDocument();
+    expect(within(hero).getByText(/TIDE NOW · 09:00 UTC/)).toBeInTheDocument();
+
+    expect(screen.getByRole('img', { name: /24-hour tide curve/i })).toBeInTheDocument();
+
+    const timeline = screen.getByRole('region', { name: "Today's tide turns" });
+    expect(within(timeline).getAllByText('~ 0.8 m waves').length).toBeGreaterThan(0);
+
+    expect(
+      screen.getByText('Mean sea level · Open-Meteo Marine · Not for navigation'),
+    ).toBeInTheDocument();
+  });
+
+  it('shows LocationPrompt, focuses the city input, and loads a quick-pick city when geolocation is denied', async () => {
+    const user = userEvent.setup();
+    mockGetCurrentPosition.mockRejectedValue(new Error('Permission denied'));
+    mockFetchMarineData.mockResolvedValue(
+      createMarineResponse({
+        amplitude: 1.2,
+        waveHeight: 0.6,
+        latitude: -27.5954,
+        longitude: -48.548,
+      }),
+    );
+
+    render(<App />);
+
+    expect(
+      await screen.findByText('Allow location or enter a coastal city'),
+    ).toBeInTheDocument();
+
+    const cityInput = screen.getByRole('combobox', { name: 'Enter a coastal city' });
+    await waitFor(() => {
+      expect(cityInput).toHaveFocus();
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Florianópolis' }));
+
+    await waitFor(() => {
+      expect(cityInput).toHaveValue('Florianópolis');
+    });
+    expect(mockFetchMarineData).toHaveBeenCalledWith(
+      -27.5954,
+      -48.548,
+      expect.any(AbortSignal),
+    );
+
+    const hero = await screen.findByRole('region', { name: 'Current tide' });
+    expect(within(hero).getByText('Rising')).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: /24-hour tide curve/i })).toBeInTheDocument();
+  });
+
+  it('switches cities via search dropdown and aborts in-flight previous marine requests', async () => {
+    const user = userEvent.setup();
+    const firstMarine = createDeferred<MarineApiResponse>();
+    let firstSignal: AbortSignal | undefined;
+
+    mockGetCurrentPosition.mockRejectedValue(new Error('Permission denied'));
+    mockSearchCities.mockImplementation(async (query) => {
+      if (query.toLowerCase().includes('lis')) {
+        return [
+          {
+            id: 101,
+            name: 'Lisbon',
+            country: 'Portugal',
+            countryCode: 'PT',
+            latitude: 38.7223,
+            longitude: -9.1393,
+          },
+        ];
+      }
+      return [
+        {
+          id: 202,
+          name: 'Sydney',
+          admin1: 'New South Wales',
+          country: 'Australia',
+          countryCode: 'AU',
+          latitude: -33.8688,
+          longitude: 151.2093,
+        },
+      ];
+    });
+
+    mockFetchMarineData.mockImplementation((lat, _lon, signal) => {
+      if (Math.abs(lat - 38.7223) < 0.01) {
+        firstSignal = signal;
+        return firstMarine.promise;
+      }
+      return Promise.resolve(
+        createMarineResponse({ amplitude: 2.0, waveHeight: 1.1, latitude: lat }),
+      );
+    });
+
+    render(<App />);
+
+    const cityInput = await screen.findByRole('combobox', { name: 'Enter a coastal city' });
+    await screen.findByText('Allow location or enter a coastal city');
+
+    await user.type(cityInput, 'Lisbon');
+    const lisbonOption = await screen.findByRole('option', { name: /Lisbon/i });
+    await user.click(lisbonOption);
+
+    await waitFor(() => {
+      expect(mockFetchMarineData).toHaveBeenCalledTimes(1);
+    });
+    expect(firstSignal?.aborted).toBe(false);
+
+    await user.click(cityInput);
+    await user.clear(cityInput);
+    await user.type(cityInput, 'Sydney');
+    const sydneyOption = await screen.findByRole('option', { name: /Sydney/i });
+    await user.click(sydneyOption);
+
+    await waitFor(() => {
+      expect(firstSignal?.aborted).toBe(true);
+      expect(cityInput).toHaveValue('Sydney');
+    });
+
+    const hero = await screen.findByRole('region', { name: 'Current tide' });
+    expect(within(hero).getByText('\u22121.00 m')).toBeInTheDocument();
+
+    // Resolving the aborted stale response must not overwrite Sydney's forecast.
+    firstMarine.resolve(createMarineResponse({ amplitude: 0.4, waveHeight: 0.2 }));
+    await waitFor(() => {
+      expect(within(hero).getByText('\u22121.00 m')).toBeInTheDocument();
+      expect(cityInput).toHaveValue('Sydney');
+    });
+  });
+
+  it('renders InlandNotice when sea_level_height_msl is all null while keeping the city bar usable', async () => {
+    const user = userEvent.setup();
+    mockGetCurrentPosition.mockResolvedValue({ latitude: 40.4168, longitude: -3.7038 });
+    mockReverseGeocode.mockResolvedValue('Madrid, ES');
+    mockFetchMarineData.mockResolvedValueOnce(createMarineResponse({ allNullHeights: true }));
+
+    render(<App />);
+
+    expect(
+      await screen.findByText('No coastal tide data for Madrid, ES — try a coastal city nearby.'),
+    ).toBeInTheDocument();
+
+    const cityInput = screen.getByRole('combobox', { name: 'Enter a coastal city' });
+    expect(cityInput).toBeEnabled();
+    expect(cityInput).toHaveValue('Madrid, ES');
+
+    mockSearchCities.mockResolvedValue([
+      {
+        id: 303,
+        name: 'Cascais',
+        country: 'Portugal',
+        countryCode: 'PT',
+        latitude: 38.6979,
+        longitude: -9.4215,
+      },
+    ]);
+    mockFetchMarineData.mockResolvedValueOnce(createMarineResponse({ amplitude: 1.0, waveHeight: 0.7 }));
+
+    await user.click(cityInput);
+    await user.clear(cityInput);
+    await user.type(cityInput, 'Cascais');
+    await user.click(await screen.findByRole('option', { name: /Cascais/i }));
+
+    expect(await screen.findByRole('region', { name: 'Current tide' })).toBeInTheDocument();
+  });
+
+  it('omits wave height text cleanly when wave_height is all null', async () => {
+    mockGetCurrentPosition.mockResolvedValue({ latitude: 34.0195, longitude: -118.4912 });
+    mockReverseGeocode.mockResolvedValue('Santa Monica, US');
+    mockFetchMarineData.mockResolvedValue(createMarineResponse({ amplitude: 1.0, waveHeight: null }));
+
+    render(<App />);
+
+    const timeline = await screen.findByRole('region', { name: "Today's tide turns" });
+    expect(within(timeline).getAllByRole('listitem').length).toBeGreaterThan(0);
+
+    const text = document.body.textContent ?? '';
+    expect(text).not.toMatch(/waves/i);
+    expect(text).not.toMatch(/\bnull\b/i);
+    expect(text).not.toMatch(/\bNaN\b/);
+  });
+
+  it('switches displayed tide and wave values to feet and persists ft in localStorage', async () => {
+    const user = userEvent.setup();
+    mockGetCurrentPosition.mockResolvedValue({ latitude: -22.9068, longitude: -43.1729 });
+    mockReverseGeocode.mockResolvedValue('Rio de Janeiro, BR');
+    mockFetchMarineData.mockResolvedValue(createMarineResponse({ amplitude: 1.0, waveHeight: 0.8 }));
+
+    render(<App />);
+
+    const hero = await screen.findByRole('region', { name: 'Current tide' });
+    expect(within(hero).getByText('\u22120.50 m')).toBeInTheDocument();
+    const timeline = screen.getByRole('region', { name: "Today's tide turns" });
+    expect(within(timeline).getAllByText('~ 0.8 m waves').length).toBeGreaterThan(0);
+
+    await user.click(screen.getByRole('button', { name: 'ft' }));
+
+    expect(window.localStorage.getItem('tide.unit')).toBe('ft');
+    expect(within(hero).getByText('\u22121.6 ft')).toBeInTheDocument();
+    expect(within(timeline).getAllByText('~ 2.6 ft waves').length).toBeGreaterThan(0);
+    expect(screen.getByRole('button', { name: 'ft' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('renders ErrorNotice on non-abort failure and recovers when clicking Try again', async () => {
+    const user = userEvent.setup();
+    mockGetCurrentPosition.mockResolvedValue({ latitude: -22.9068, longitude: -43.1729 });
+    mockReverseGeocode.mockResolvedValue('Rio de Janeiro, BR');
+    mockFetchMarineData
+      .mockRejectedValueOnce(new Error('Network down'))
+      .mockResolvedValueOnce(createMarineResponse({ amplitude: 1.0, waveHeight: 0.8 }));
+
+    render(<App />);
+
+    expect(await screen.findByText("Couldn't reach tide forecast.")).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+
+    expect(await screen.findByRole('region', { name: 'Current tide' })).toBeInTheDocument();
+    expect(mockFetchMarineData).toHaveBeenCalledTimes(2);
+  });
+});
