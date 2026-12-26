@@ -355,13 +355,10 @@ function toTideExtreme(
   };
 }
 
-function classifyStage(
-  heights: (number | null)[],
-  nowIndex: number,
-  nowMinuteOfDay: number,
-  currentHeightMeters: number,
+function findClosestExtremeInWindow(
   extrema: RawExtreme[],
-): TideStage {
+  nowMinuteOfDay: number,
+): RawExtreme | null {
   let closestExtreme: RawExtreme | null = null;
   let closestDistance = Infinity;
   for (const extreme of extrema) {
@@ -371,7 +368,15 @@ function classifyStage(
       closestDistance = distance;
     }
   }
+  return closestExtreme;
+}
 
+function classifyStage(
+  heights: (number | null)[],
+  nowIndex: number,
+  currentHeightMeters: number,
+  closestExtreme: RawExtreme | null,
+): TideStage {
   if (closestExtreme) {
     return closestExtreme.type;
   }
@@ -462,18 +467,16 @@ export function buildTideForecast(
     .filter((extreme) => extreme.rawMinute >= 0 && extreme.rawMinute < MINUTES_PER_DAY)
     .map((extreme) => toTideExtreme(extreme, wave_height, todayStartIndex, localNow.minuteOfDay));
 
-  const nextRaw = rawExtrema.find((extreme) => extreme.rawMinute > localNow.minuteOfDay) ?? null;
+  const closestExtreme = findClosestExtremeInWindow(rawExtrema, localNow.minuteOfDay);
+  const nextAfterMinute = closestExtreme
+    ? Math.max(localNow.minuteOfDay, closestExtreme.rawMinute)
+    : localNow.minuteOfDay;
+  const nextRaw = rawExtrema.find((extreme) => extreme.rawMinute > nextAfterMinute) ?? null;
   const nextTurn = nextRaw
     ? toTideExtreme(nextRaw, wave_height, todayStartIndex, localNow.minuteOfDay)
     : null;
 
-  const stage = classifyStage(
-    heights,
-    nowIndex,
-    localNow.minuteOfDay,
-    currentHeightMeters,
-    rawExtrema,
-  );
+  const stage = classifyStage(heights, nowIndex, currentHeightMeters, closestExtreme);
 
   return {
     dateKey: localNow.dateKey,

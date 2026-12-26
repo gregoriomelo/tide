@@ -84,8 +84,10 @@ export function LocationBar({
   }, [locationName]);
 
   useEffect(() => {
-    resetToLocationName();
-  }, [resetToLocationName]);
+    if (!isDirty) {
+      setInputValue(locationName);
+    }
+  }, [locationName, isDirty]);
 
   useEffect(() => {
     if (!isDirty) {
@@ -199,12 +201,22 @@ export function LocationBar({
   };
 
   const handleInputChange = (event: ChangeEvent<HTMLInputElement>) => {
-    setInputValue(event.target.value);
+    const nextValue = event.target.value;
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+    setInputValue(nextValue);
     setIsDirty(true);
+    setIsOpen(false);
+    setResults([]);
     setActiveIndex(-1);
-    if (event.target.value.trim().length < MIN_SEARCH_LENGTH) {
-      setIsOpen(false);
-    }
+    setIsSearching(false);
+    setHasSearched(false);
+    setSearchError(false);
+  };
+
+  const handleUseCurrentLocationClick = () => {
+    resetToLocationName();
+    onUseCurrentLocation();
   };
 
   const handleMouseDown = (event: MouseEvent<HTMLInputElement>) => {
@@ -361,7 +373,7 @@ export function LocationBar({
           aria-label="Use current location"
           aria-pressed={isGpsActive}
           title="Use current location"
-          onClick={onUseCurrentLocation}
+          onClick={handleUseCurrentLocationClick}
         >
           <svg
             width="16"

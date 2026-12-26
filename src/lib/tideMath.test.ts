@@ -238,6 +238,21 @@ describe('buildTideForecast', () => {
     expect(nearLow?.stage).toBe('Low');
   });
 
+  it('advances nextTurn to the subsequent extreme when now is within ±15 minutes before an extreme', () => {
+    const response = makeSinusoidalResponse();
+    // 14:50 is 10 minutes before the 15:00 High; nextTurn must be the 21:00 Low (minute 1260).
+    const forecast = buildTideForecast(
+      response,
+      localToUtcMs('2026-12-26T14:50:00', response.utc_offset_seconds),
+    );
+
+    expect(forecast?.stage).toBe('High');
+    expect(forecast?.nextTurn?.type).toBe('Low');
+    expect(forecast?.nextTurn?.isTomorrow).toBe(false);
+    expect(Math.abs((forecast?.nextTurn?.minuteOfDay ?? -999) - 1260)).toBeLessThanOrEqual(2);
+    expect(Math.abs((forecast?.nextTurn?.minutesFromNow ?? -999) - 370)).toBeLessThanOrEqual(2);
+  });
+
   it('resolves nextTurn to tomorrow first extreme late at night with isTomorrow true', () => {
     const response = makeSinusoidalResponse();
     // Last today extreme is Low at 21:00; tomorrow first is High at 03:00 (195 min from 23:45)
@@ -338,6 +353,7 @@ describe('buildTideForecast', () => {
     const forecast = buildTideForecast(response, nowMs);
 
     expect(forecast?.stage).toBe('High');
+    expect(forecast?.nextTurn?.type).toBe('Low');
     expect(forecast?.nextTurn?.isTomorrow).toBe(true);
   });
 });

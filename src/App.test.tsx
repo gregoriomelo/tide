@@ -374,4 +374,122 @@ describe('App', () => {
     expect(await screen.findByRole('region', { name: 'Current tide' })).toBeInTheDocument();
     expect(mockFetchMarineData).toHaveBeenCalledTimes(2);
   });
+
+  it('does not wipe active city search typing when reverseGeocode resolves in the background', async () => {
+    const user = userEvent.setup();
+    const deferredReverse = createDeferred<string>();
+
+    mockGetCurrentPosition.mockResolvedValue({ latitude: -22.9068, longitude: -43.1729 });
+    mockReverseGeocode.mockReturnValue(deferredReverse.promise);
+    mockFetchMarineData.mockResolvedValue(createMarineResponse({ amplitude: 1.0, waveHeight: 0.8 }));
+    mockSearchCities.mockResolvedValue([
+      {
+        id: 101,
+        name: 'Lisbon',
+        country: 'Portugal',
+        countryCode: 'PT',
+        latitude: 38.7223,
+        longitude: -9.1393,
+      },
+    ]);
+
+    render(<App />);
+
+    const cityInput = await screen.findByRole('combobox', { name: 'Enter a coastal city' });
+    await screen.findByRole('region', { name: 'Current tide' });
+
+    await user.click(cityInput);
+    await user.clear(cityInput);
+    await user.type(cityInput, 'Lisbon');
+    expect(await screen.findByRole('option', { name: /Lisbon/i })).toBeInTheDocument();
+
+    await act(async () => {
+      deferredReverse.resolve('Rio de Janeiro, BR');
+      await deferredReverse.promise;
+      await Promise.resolve();
+    });
+
+    expect(cityInput).toHaveValue('Lisbon');
+    expect(screen.getByRole('option', { name: /Lisbon/i })).toBeInTheDocument();
+
+    await user.keyboard('{Escape}');
+    expect(cityInput).toHaveValue('Rio de Janeiro, BR');
+  });
+
+  it('resets dirty search input cleanly when clicking the current location button', async () => {
+    const user = userEvent.setup();
+
+    mockGetCurrentPosition
+      .mockResolvedValueOnce({ latitude: -22.9068, longitude: -43.1729 })
+      .mockResolvedValueOnce({ latitude: 38.7223, longitude: -9.1393 });
+    mockReverseGeocode
+      .mockResolvedValueOnce('Rio de Janeiro, BR')
+      .mockResolvedValueOnce('Lisbon, PT');
+    mockFetchMarineData.mockResolvedValue(createMarineResponse({ amplitude: 1.0, waveHeight: 0.8 }));
+    mockSearchCities.mockResolvedValue([]);
+
+    render(<App />);
+
+    const cityInput = await screen.findByRole('combobox', { name: 'Enter a coastal city' });
+    await waitFor(() => {
+      expect(cityInput).toHaveValue('Rio de Janeiro, BR');
+    });
+
+    await user.click(cityInput);
+    await user.clear(cityInput);
+    await user.type(cityInput, 'Par');
+    expect(cityInput).toHaveValue('Par');
+
+    await user.click(screen.getByRole('button', { name: 'Use current location' }));
+
+    await waitFor(() => {
+      expect(cityInput).toHaveValue('Lisbon, PT');
+    });
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+  });
+
+  it('does not select a stale dropdown result when pressing Enter during the debounce window', async () => {
+    const user = userEvent.setup();
+
+    mockGetCurrentPosition.mockRejectedValue(new Error('Permission denied'));
+    mockSearchCities.mockResolvedValue([
+      {
+        id: 101,
+        name: 'Lisbon',
+        country: 'Portugal',
+        countryCode: 'PT',
+        latitude: 38.7223,
+        longitude: -9.1393,
+      },
+    ]);
+
+    render(<App />);
+
+    const cityInput = await screen.findByRole('combobox', { name: 'Enter a coastal city' });
+    await screen.findByText('Allow location or enter a coastal city');
+
+    await user.type(cityInput, 'Lisbon');
+    expect(await screen.findByRole('option', { name: /Lisbon/i })).toBeInTheDocument();
+
+    await user.clear(cityInput);
+    await user.type(cityInput, 'Syd{Enter}');
+
+    expect(cityInput).toHaveValue('Syd');
+    expect(mockFetchMarineData).not.toHaveBeenCalled();
+  });
+
+  it('renders a non-redundant hero summary when within ±15m before a High tide', async () => {
+    // createMarineResponse uses cos(((hour - 1) / 12) * 2 * pi): High at 13:00, Low at 19:00.
+    vi.setSystemTime(new Date('2026-12-26T12:50:00Z'));
+    mockGetCurrentPosition.mockResolvedValue({ latitude: -22.9068, longitude: -43.1729 });
+    mockReverseGeocode.mockResolvedValue('Rio de Janeiro, BR');
+    mockFetchMarineData.mockResolvedValue(createMarineResponse({ amplitude: 1.0, waveHeight: 0.8 }));
+
+    render(<App />);
+
+    const hero = await screen.findByRole('region', { name: 'Current tide' });
+    expect(within(hero).getByText('High')).toBeInTheDocument();
+    expect(within(hero).getByText('High tide now · Next low at 19:00 · in 6h 10m')).toBeInTheDocument();
+    expect(within(hero).queryByText(/Next high/i)).not.toBeInTheDocument();
+  });
 });

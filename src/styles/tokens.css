@@ -23,7 +23,7 @@
   --text-sm: 0.8125rem; /* 13px */
   --text-base: 0.9375rem; /* 15px */
   --text-lg: 1.0625rem; /* 17px */
-  --text-display: clamp(2.25rem, 8vw, 3.25rem);
+  --text-display: clamp(1.875rem, 8vw, 3.25rem);
   --tracking-eyebrow: 0.1em;
   --tracking-tight: -0.015em;
   --tracking-display: -0.035em;
