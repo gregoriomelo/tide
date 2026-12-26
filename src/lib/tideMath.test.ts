@@ -1,0 +1,343 @@
+import { describe, expect, it } from 'vitest';
+import type { MarineApiResponse } from '../types/tide';
+import {
+  buildTideForecast,
+  formatDuration,
+  formatHeight,
+  formatWave,
+  getCityLocalNow,
+  interpolateSpline,
+  interpolateWave,
+} from './tideMath';
+
+function makeHourlyTimes(startDate: string, totalHours: number): string[] {
+  const startMs = Date.parse(`${startDate}T00:00:00Z`);
+  return Array.from({ length: totalHours }, (_, hour) => {
+    const d = new Date(startMs + hour * 3600 * 1000);
+    const yyyy = d.getUTCFullYear();
+    const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
+    const dd = String(d.getUTCDate()).padStart(2, '0');
+    const hh = String(d.getUTCHours()).padStart(2, '0');
+    return `${yyyy}-${mm}-${dd}T${hh}:00`;
+  });
+}
+
+/**
+ * Builds a 72-hour synthetic response (past_days=1, forecast_days=2) centered on 2026-12-26.
+ * Tide height follows: offset + amplitude * sin(2 * pi * (t - phaseHours) / 12)
+ * where t is hours since 2026-12-26T00:00 local time.
+ * With phaseHours = 0:
+ *   Highs at 03:00 (180), 15:00 (900)
+ *   Lows  at 09:00 (540), 21:00 (1260)
+ */
+function makeSinusoidalResponse(options?: {
+  amplitude?: number;
+  phaseHours?: number;
+  utcOffsetSeconds?: number;
+  timezoneAbbreviation?: string;
+  waveFn?: (hourIndex: number) => number | null;
+  heightOverride?: (hourIndex: number, computed: number) => number | null;
+}): MarineApiResponse {
+  const amplitude = options?.amplitude ?? 0.5;
+  const phaseHours = options?.phaseHours ?? 0;
+  const utcOffsetSeconds = options?.utcOffsetSeconds ?? -10800; // GMT-3
+  const timezoneAbbreviation = options?.timezoneAbbreviation ?? 'GMT-3';
+
+  const time = makeHourlyTimes('2026-12-25', 72);
+  const sea_level_height_msl = time.map((_, i) => {
+    const t = i - 24;
+    const computed = amplitude * Math.sin((2 * Math.PI * (t - phaseHours)) / 12);
+    return options?.heightOverride ? options.heightOverride(i, computed) : computed;
+  });
+  const wave_height = time.map((_, i) =>
+    options?.waveFn ? options.waveFn(i) : 0.3 + 0.1 * Math.cos((2 * Math.PI * i) / 24),
+  );
+
+  return {
+    latitude: -22.91,
+    longitude: -43.17,
+    utc_offset_seconds: utcOffsetSeconds,
+    timezone: 'America/Sao_Paulo',
+    timezone_abbreviation: timezoneAbbreviation,
+    hourly: {
+      time,
+      sea_level_height_msl,
+      wave_height,
+    },
+  };
+}
+
+function localToUtcMs(isoLocal: string, utcOffsetSeconds: number): number {
+  return Date.parse(`${isoLocal}Z`) - utcOffsetSeconds * 1000;
+}
+
+describe('getCityLocalNow', () => {
+  it('handles cross-timezone date rollover into the next day', () => {
+    const nowMs = Date.parse('2026-12-26T22:00:00Z');
+    const result = getCityLocalNow(39600, nowMs); // UTC+11
+
+    expect(result).toEqual({
+      dateKey: '2026-12-27',
+      minuteOfDay: 540,
+      timeLabel: '09:00',
+    });
+  });
+
+  it('handles negative UTC offset rolling back to the previous day', () => {
+    const nowMs = Date.parse('2026-12-27T01:15:00Z');
+    const result = getCityLocalNow(-10800, nowMs); // UTC-3
+
+    expect(result).toEqual({
+      dateKey: '2026-12-26',
+      minuteOfDay: 1335,
+      timeLabel: '22:15',
+    });
+  });
+});
+
+describe('interpolateSpline', () => {
+  it('uses Catmull-Rom cubic interpolation when four consecutive points are valid', () => {
+    const values = [0, 1, 1, 0];
+    const mid = interpolateSpline(values, 1.5);
+
+    expect(mid).not.toBeNull();
+    // Catmull-Rom peaks above the flat chord (1.0) at 1.125
+    expect(mid).toBeCloseTo(1.125, 6);
+  });
+
+  it('falls back to linear interpolation when outer neighbors are null or out of bounds', () => {
+    expect(interpolateSpline([null, 0, 2, 4], 1.25)).toBeCloseTo(0.5, 6);
+    expect(interpolateSpline([0, 2, 4, null], 1.5)).toBeCloseTo(3, 6);
+    expect(interpolateSpline([0, 2], 0.5)).toBeCloseTo(1, 6);
+  });
+
+  it('returns null instead of NaN for out-of-bounds or missing bracketing samples', () => {
+    expect(interpolateSpline([1, 2, 3], -0.5)).toBeNull();
+    expect(interpolateSpline([1, 2, 3], 2.5)).toBeNull();
+    expect(interpolateSpline([null, 1, 2], 0.5)).toBeNull();
+    expect(interpolateSpline([null, null], 0.5)).toBeNull();
+  });
+
+  it('returns exact valid sample at integer indices', () => {
+    expect(interpolateSpline([null, 0.42, null], 1)).toBeCloseTo(0.42, 6);
+  });
+});
+
+describe('interpolateWave', () => {
+  it('linearly interpolates between two valid surrounding hourly points', () => {
+    expect(interpolateWave([0.2, 0.6], 0.25)).toBeCloseTo(0.3, 6);
+  });
+
+  it('falls back to the nearest valid point within ±1 hour', () => {
+    expect(interpolateWave([0.2, null, 0.8], 0.4)).toBeCloseTo(0.2, 6);
+    expect(interpolateWave([null, 0.5, null], 0.2)).toBeCloseTo(0.5, 6);
+    expect(interpolateWave([null, 0.5, null], 1.9)).toBeCloseTo(0.5, 6);
+  });
+
+  it('returns null when no valid point lies within ±1 hour', () => {
+    expect(interpolateWave([0.2, null, null, null], 1.5)).toBeNull();
+    expect(interpolateWave([null, null, null], 1)).toBeNull();
+  });
+});
+
+describe('formatHeight', () => {
+  it('formats signed heights in meters with Unicode minus and 2 decimals', () => {
+    expect(formatHeight(0.42, 'm')).toBe('+0.42 m');
+    expect(formatHeight(-0.18, 'm')).toBe('\u22120.18 m');
+    expect(formatHeight(0, 'm')).toBe('0.00 m');
+    expect(formatHeight(-0.001, 'm')).toBe('0.00 m');
+  });
+
+  it('formats signed heights in feet using 3.28084 and 1 decimal', () => {
+    expect(formatHeight(0.42672, 'ft')).toBe('+1.4 ft');
+    expect(formatHeight(-0.18, 'ft')).toBe('\u22120.6 ft');
+    expect(formatHeight(0, 'ft')).toBe('0.0 ft');
+  });
+});
+
+describe('formatWave', () => {
+  it('formats wave heights with 1 decimal for meters and feet', () => {
+    expect(formatWave(0.3, 'm')).toBe('~ 0.3 m waves');
+    expect(formatWave(0.3, 'ft')).toBe('~ 1.0 ft waves');
+  });
+});
+
+describe('formatDuration', () => {
+  it('formats minutes, exact hours, and mixed hours and minutes', () => {
+    expect(formatDuration(45)).toBe('45m');
+    expect(formatDuration(60)).toBe('1h');
+    expect(formatDuration(135)).toBe('2h 15m');
+  });
+});
+
+describe('buildTideForecast', () => {
+  it('detects today High/Low turns within ±2 min, stage, past/upcoming flags, and 145 curve points', () => {
+    const response = makeSinusoidalResponse();
+    // 2026-12-26 11:00 local: between Low (09:00) and High (15:00) -> Rising
+    const nowMs = localToUtcMs('2026-12-26T11:00:00', response.utc_offset_seconds);
+    const forecast = buildTideForecast(response, nowMs);
+
+    expect(forecast).not.toBeNull();
+    if (!forecast) return;
+
+    expect(forecast.dateKey).toBe('2026-12-26');
+    expect(forecast.timezoneAbbreviation).toBe('GMT-3');
+    expect(forecast.nowMinuteOfDay).toBe(660);
+    expect(forecast.nowTimeLabel).toBe('11:00');
+    expect(forecast.stage).toBe('Rising');
+
+    // Curve covers 00:00..24:00 every 10 minutes (145 points)
+    expect(forecast.curvePoints).toHaveLength(145);
+    expect(forecast.curvePoints[0]?.minuteOfDay).toBe(0);
+    expect(forecast.curvePoints[0]?.timeLabel).toBe('00:00');
+    expect(forecast.curvePoints[144]?.minuteOfDay).toBe(1440);
+    expect(forecast.curvePoints[144]?.timeLabel).toBe('24:00');
+
+    // Extrema expected at 03:00 (180), 09:00 (540), 15:00 (900), 21:00 (1260)
+    expect(forecast.todayExtremes).toHaveLength(4);
+    const expected = [
+      { type: 'High', minute: 180, isPast: true },
+      { type: 'Low', minute: 540, isPast: true },
+      { type: 'High', minute: 900, isPast: false },
+      { type: 'Low', minute: 1260, isPast: false },
+    ] as const;
+
+    expected.forEach((exp, idx) => {
+      const actual = forecast.todayExtremes[idx];
+      expect(actual).toBeDefined();
+      expect(actual?.type).toBe(exp.type);
+      expect(Math.abs((actual?.minuteOfDay ?? -999) - exp.minute)).toBeLessThanOrEqual(2);
+      expect(actual?.isPast).toBe(exp.isPast);
+      expect(actual?.isTomorrow).toBe(false);
+    });
+
+    expect(forecast.nextTurn?.type).toBe('High');
+    expect(forecast.nextTurn?.isTomorrow).toBe(false);
+    expect(Math.abs((forecast.nextTurn?.minutesFromNow ?? -999) - 240)).toBeLessThanOrEqual(2);
+
+    // Falling check at 17:00 local (between 15:00 High and 21:00 Low)
+    const fallingForecast = buildTideForecast(
+      response,
+      localToUtcMs('2026-12-26T17:00:00', response.utc_offset_seconds),
+    );
+    expect(fallingForecast?.stage).toBe('Falling');
+  });
+
+  it('classifies stage as High or Low when now is within ±15 minutes of a local extreme', () => {
+    const response = makeSinusoidalResponse();
+    const nearHigh = buildTideForecast(
+      response,
+      localToUtcMs('2026-12-26T14:50:00', response.utc_offset_seconds),
+    );
+    const nearLow = buildTideForecast(
+      response,
+      localToUtcMs('2026-12-26T09:12:00', response.utc_offset_seconds),
+    );
+
+    expect(nearHigh?.stage).toBe('High');
+    expect(nearLow?.stage).toBe('Low');
+  });
+
+  it('resolves nextTurn to tomorrow first extreme late at night with isTomorrow true', () => {
+    const response = makeSinusoidalResponse();
+    // Last today extreme is Low at 21:00; tomorrow first is High at 03:00 (195 min from 23:45)
+    const nowMs = localToUtcMs('2026-12-26T23:45:00', response.utc_offset_seconds);
+    const forecast = buildTideForecast(response, nowMs);
+
+    expect(forecast).not.toBeNull();
+    expect(forecast?.todayExtremes.every((e) => e.isPast)).toBe(true);
+    expect(forecast?.nextTurn?.type).toBe('High');
+    expect(forecast?.nextTurn?.isTomorrow).toBe(true);
+    expect(forecast?.nextTurn?.minutesFromNow).toBeGreaterThan(0);
+    expect(Math.abs((forecast?.nextTurn?.minutesFromNow ?? 0) - 195)).toBeLessThanOrEqual(2);
+    expect(Math.abs((forecast?.nextTurn?.minuteOfDay ?? -999) - 180)).toBeLessThanOrEqual(2);
+  });
+
+  it('returns null for inland data where all sea_level_height_msl values are null', () => {
+    const response = makeSinusoidalResponse({
+      heightOverride: () => null,
+    });
+    const nowMs = localToUtcMs('2026-12-26T12:00:00', response.utc_offset_seconds);
+
+    expect(buildTideForecast(response, nowMs)).toBeNull();
+  });
+
+  it('handles isolated boundary null values without producing NaN', () => {
+    const response = makeSinusoidalResponse({
+      heightOverride: (i, computed) =>
+        i === 0 || i === 1 || i === 24 || i === 48 || i === 70 || i === 71 ? null : computed,
+    });
+    const nowMs = localToUtcMs('2026-12-26T12:00:00', response.utc_offset_seconds);
+    const forecast = buildTideForecast(response, nowMs);
+
+    expect(forecast).not.toBeNull();
+    if (!forecast) return;
+
+    expect(Number.isNaN(forecast.currentHeightMeters)).toBe(false);
+    expect(Number.isNaN(forecast.minHeightMeters)).toBe(false);
+    expect(Number.isNaN(forecast.maxHeightMeters)).toBe(false);
+    expect(forecast.curvePoints.length).toBeGreaterThan(0);
+    expect(forecast.curvePoints.every((p) => Number.isFinite(p.heightMeters))).toBe(true);
+    expect(forecast.todayExtremes.every((e) => Number.isFinite(e.heightMeters))).toBe(true);
+  });
+
+  it('builds a complete forecast with null waves when all wave_height values are null', () => {
+    const response = makeSinusoidalResponse({
+      waveFn: () => null,
+    });
+    const nowMs = localToUtcMs('2026-12-26T11:00:00', response.utc_offset_seconds);
+    const forecast = buildTideForecast(response, nowMs);
+
+    expect(forecast).not.toBeNull();
+    if (!forecast) return;
+
+    expect(forecast.currentWaveMeters).toBeNull();
+    expect(forecast.todayExtremes.length).toBe(4);
+    expect(forecast.todayExtremes.every((e) => e.waveMeters === null)).toBe(true);
+    expect(forecast.nextTurn?.waveMeters).toBeNull();
+    expect(forecast.curvePoints.every((p) => p.waveMeters === null)).toBe(true);
+  });
+
+  it('filters out tiny ripples below 0.02 m prominence', () => {
+    const time = makeHourlyTimes('2026-12-25', 72);
+    const bell = [0.05, 0.2, 0.4, 0.5, 0.4, 0.2, 0.05];
+    const sea_level_height_msl = time.map((_, i) => {
+      // Smooth real High centered at 2026-12-26 03:00 (i=27) and Low at 21:00 (i=45)
+      if (i >= 24 && i <= 30) return bell[i - 24] ?? 0;
+      if (i >= 42 && i <= 48) return -(bell[i - 42] ?? 0);
+      // Tiny ripple inside a flat region (well below 0.02 m prominence)
+      if (i === 35) return 0.005;
+      if (i === 36) return -0.005;
+      if (i === 37) return 0.005;
+      return 0;
+    });
+    const response: MarineApiResponse = {
+      latitude: -22.91,
+      longitude: -43.17,
+      utc_offset_seconds: -10800,
+      timezone: 'America/Sao_Paulo',
+      timezone_abbreviation: 'GMT-3',
+      hourly: {
+        time,
+        sea_level_height_msl,
+        wave_height: time.map(() => null),
+      },
+    };
+    const nowMs = localToUtcMs('2026-12-26T11:00:00', response.utc_offset_seconds);
+    const forecast = buildTideForecast(response, nowMs);
+
+    expect(forecast?.todayExtremes).toHaveLength(2);
+    expect(forecast?.todayExtremes[0]?.type).toBe('High');
+    expect(forecast?.todayExtremes[1]?.type).toBe('Low');
+  });
+
+  it('classifies stage as High/Low when within ±15m of tomorrow midnight extreme', () => {
+    // phaseHours = -2.917 -> High at ~00:05 tomorrow (minute 1445)
+    const response = makeSinusoidalResponse({ phaseHours: -3 + 5 / 60 });
+    const nowMs = localToUtcMs('2026-12-26T23:55:00', response.utc_offset_seconds);
+    const forecast = buildTideForecast(response, nowMs);
+
+    expect(forecast?.stage).toBe('High');
+    expect(forecast?.nextTurn?.isTomorrow).toBe(true);
+  });
+});
