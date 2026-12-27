@@ -7,26 +7,36 @@ export interface TideTimelineProps {
 }
 
 export function TideTimeline({ forecast, unit }: TideTimelineProps) {
+  const isTomorrow = forecast.dayOffset === 1;
   const nextTodayTurn =
-    forecast.nextTurn && !forecast.nextTurn.isTomorrow ? forecast.nextTurn : null;
+    !isTomorrow && forecast.nextTurn && !forecast.nextTurn.isTomorrow
+      ? forecast.nextTurn
+      : null;
 
   return (
-    <section className="tide-timeline-section" aria-label="Today's tide turns">
-      <h2 className="eyebrow tide-timeline-header">TODAY</h2>
+    <section
+      className="tide-timeline-section"
+      aria-label={isTomorrow ? "Tomorrow's tide turns" : "Today's tide turns"}
+    >
+      <h2 className="eyebrow tide-timeline-header">{isTomorrow ? 'TOMORROW' : 'TODAY'}</h2>
 
       {forecast.extremes.length === 0 ? (
-        <p className="tide-timeline-empty">No high or low turns detected today.</p>
+        <p className="tide-timeline-empty">
+          No high or low turns detected {isTomorrow ? 'tomorrow' : 'today'}.
+        </p>
       ) : (
         <ol className="tide-timeline-list">
           {forecast.extremes.map((extreme) => {
+            const isPast = !isTomorrow && extreme.isPast;
             const isNext =
-              !extreme.isPast &&
+              !isTomorrow &&
+              !isPast &&
               nextTodayTurn !== null &&
               extreme.minuteOfDay === nextTodayTurn.minuteOfDay &&
               extreme.type === nextTodayTurn.type;
 
             const rowClasses = ['tide-timeline-row'];
-            if (extreme.isPast) rowClasses.push('is-past');
+            if (isPast) rowClasses.push('is-past');
             if (isNext) rowClasses.push('is-next');
 
             return (

@@ -267,6 +267,67 @@ button:focus-visible {
   color: var(--ink-muted);
 }
 
+/* Day Switcher */
+.day-switcher {
+  display: flex;
+  align-items: center;
+  gap: var(--space-5);
+  margin-top: var(--space-5);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.day-switcher button {
+  position: relative;
+  min-height: 36px;
+  padding: var(--space-2) 0 10px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  font-size: var(--text-xs);
+  line-height: 1.25;
+  font-weight: 500;
+  letter-spacing: var(--tracking-eyebrow);
+  text-transform: uppercase;
+  color: var(--ink-muted);
+  cursor: pointer;
+  transition: color var(--duration-fast) var(--ease-out);
+}
+
+.day-switcher button::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  border-radius: 1px;
+  background-color: transparent;
+  transition: background-color var(--duration-fast) var(--ease-out);
+}
+
+.day-switcher button:hover {
+  color: var(--ink);
+}
+
+.day-switcher button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+  border-radius: var(--radius-xs);
+}
+
+.day-switcher button[aria-selected='true'],
+.day-switcher button[aria-pressed='true'],
+.day-switcher button.is-active {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.day-switcher button[aria-selected='true']::after,
+.day-switcher button[aria-pressed='true']::after,
+.day-switcher button.is-active::after {
+  background-color: var(--accent);
+}
+
 /* Tide Hero */
 .tide-hero {
   padding: var(--space-8) 0 var(--space-6);
@@ -322,6 +383,26 @@ button:focus-visible {
 .tide-hero-height.is-preview {
   font-weight: 500;
   color: var(--ink);
+}
+
+.tide-hero-primary.is-range {
+  gap: clamp(6px, 2vw, 12px);
+}
+
+.tide-hero-range-value {
+  font-size: clamp(1.375rem, 6.5vw, 2.875rem);
+  line-height: 1.05;
+  font-weight: 500;
+  letter-spacing: var(--tracking-display);
+  color: var(--ink);
+}
+
+.tide-hero-range-sep {
+  font-size: clamp(1.25rem, 5.5vw, 2.375rem);
+  line-height: 1.05;
+  font-weight: 400;
+  color: var(--ink-muted);
+  user-select: none;
 }
 
 .tide-hero-summary {
@@ -432,6 +513,95 @@ button:focus-visible {
   fill: var(--bg);
   stroke: var(--accent);
   stroke-width: 2;
+}
+
+/* Slim Aligned Wave Curve */
+.wave-curve-section {
+  padding: var(--space-3) 0 var(--space-2);
+  margin-top: var(--space-1);
+}
+
+.wave-curve-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: 0 2.857%;
+  margin-bottom: var(--space-1);
+}
+
+.wave-curve-label {
+  margin: 0;
+  font-size: 10px;
+  line-height: 1.25;
+  font-weight: 500;
+  letter-spacing: var(--tracking-eyebrow);
+  text-transform: uppercase;
+  color: var(--ink-muted);
+}
+
+.wave-curve-range {
+  font-size: 12px;
+  line-height: 1.25;
+  font-weight: 400;
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+
+.wave-curve-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: crosshair;
+}
+
+.wave-curve-svg:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 6px;
+  border-radius: var(--radius-xs);
+}
+
+.wave-curve-baseline {
+  stroke: var(--hairline);
+  stroke-width: 1;
+}
+
+.wave-curve-stroke {
+  fill: none;
+  stroke: var(--ink-muted);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.wave-curve-point-dot {
+  fill: var(--ink-muted);
+}
+
+.wave-curve-now-line {
+  stroke: var(--accent);
+  stroke-width: 1;
+  opacity: 0.45;
+}
+
+.wave-curve-now-dot {
+  fill: var(--accent);
+}
+
+.wave-curve-scrub-line {
+  stroke: var(--ink-muted);
+  stroke-width: 1;
+  stroke-dasharray: 2 3;
+}
+
+.wave-curve-scrub-dot {
+  fill: var(--bg);
+  stroke: var(--accent);
+  stroke-width: 1.75;
 }
 
 /* Today's Timeline */
@@ -699,6 +869,8 @@ button:focus-visible {
   .icon-button,
   .unit-button,
   .location-option,
+  .day-switcher button,
+  .day-switcher button::after,
   .tide-hero-eyebrow,
   .tide-timeline-row,
   .fallback-link,

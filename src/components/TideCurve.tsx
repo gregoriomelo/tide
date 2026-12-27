@@ -10,10 +10,10 @@ export interface TideCurveProps {
   onPreviewChange: (point: TidePoint | null) => void;
 }
 
-const SVG_WIDTH = 560;
+export const SVG_WIDTH = 560;
 const SVG_HEIGHT = 220;
-const PLOT_LEFT = 16;
-const PLOT_RIGHT = 544;
+export const PLOT_LEFT = 16;
+export const PLOT_RIGHT = 544;
 const PLOT_WIDTH = PLOT_RIGHT - PLOT_LEFT;
 const PLOT_TOP = 50;
 const PLOT_BOTTOM = 150;
@@ -21,8 +21,8 @@ const PLOT_HEIGHT = PLOT_BOTTOM - PLOT_TOP;
 const BASELINE_Y = 188;
 const AXIS_Y = 206;
 const HAIRLINE_TOP_Y = 16;
-const MINUTES_PER_DAY = 1440;
-const MAX_SEGMENT_GAP_MINUTES = 20;
+export const MINUTES_PER_DAY = 1440;
+export const MAX_SEGMENT_GAP_MINUTES = 20;
 const MIN_HEIGHT_SPAN_METERS = 0.2;
 const LABEL_HALF_WIDTH = 30;
 const LABEL_MIN_X = LABEL_HALF_WIDTH;
@@ -54,15 +54,15 @@ interface PositionedExtremeLabel {
   type: ExtremeType;
 }
 
-function clamp(value: number, min: number, max: number): number {
+export function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
 }
 
-function xForMinute(minuteOfDay: number): number {
+export function xForMinute(minuteOfDay: number): number {
   return PLOT_LEFT + (clamp(minuteOfDay, 0, MINUTES_PER_DAY) / MINUTES_PER_DAY) * PLOT_WIDTH;
 }
 
-function formatCoord(value: number): string {
+export function formatCoord(value: number): string {
   return value.toFixed(2);
 }
 
@@ -80,8 +80,10 @@ function computeVerticalScale(
     if (extreme.heightMeters < minHeight) minHeight = extreme.heightMeters;
     if (extreme.heightMeters > maxHeight) maxHeight = extreme.heightMeters;
   }
-  if (forecast.currentHeightMeters < minHeight) minHeight = forecast.currentHeightMeters;
-  if (forecast.currentHeightMeters > maxHeight) maxHeight = forecast.currentHeightMeters;
+  if (forecast.dayOffset === 0) {
+    if (forecast.currentHeightMeters < minHeight) minHeight = forecast.currentHeightMeters;
+    if (forecast.currentHeightMeters > maxHeight) maxHeight = forecast.currentHeightMeters;
+  }
 
   const rawSpan = maxHeight - minHeight;
   const effectiveSpan = Math.max(rawSpan, MIN_HEIGHT_SPAN_METERS);
@@ -235,7 +237,11 @@ function positionExtremeLabels(
   return [...separateSameTypeLabels(highs), ...separateSameTypeLabels(lows)];
 }
 
-function findNearestPoint(points: TidePoint[], clientX: number, rect: DOMRect): TidePoint | null {
+export function findNearestPoint(
+  points: TidePoint[],
+  clientX: number,
+  rect: DOMRect,
+): TidePoint | null {
   if (points.length === 0 || rect.width <= 0) {
     return null;
   }
@@ -257,7 +263,8 @@ function findNearestPoint(points: TidePoint[], clientX: number, rect: DOMRect): 
 }
 
 function buildAriaLabel(forecast: TideForecast, unit: Unit): string {
-  const rangeText = `24-hour tide curve from ${formatHeight(forecast.minHeightMeters, unit)} to ${formatHeight(forecast.maxHeightMeters, unit)}`;
+  const dayLabel = forecast.dayOffset === 1 ? "Tomorrow's" : "Today's";
+  const rangeText = `${dayLabel} 24-hour tide curve from ${formatHeight(forecast.minHeightMeters, unit)} to ${formatHeight(forecast.maxHeightMeters, unit)}`;
   if (forecast.extremes.length === 0) {
     return `${rangeText}.`;
   }
@@ -316,6 +323,15 @@ export function TideCurve({ forecast, unit, previewPoint, onPreviewChange }: Tid
   }
 
   function handlePointerDown(event: ReactPointerEvent<SVGSVGElement>) {
+    if (event.pointerType === 'mouse' && event.button !== 0) {
+      return;
+    }
+    if (event.pointerType === 'touch' && event.isPrimary === false) {
+      return;
+    }
+    if (activePointerIdRef.current !== null && activePointerIdRef.current !== event.pointerId) {
+      return;
+    }
     activePointerIdRef.current = event.pointerId;
     try {
       event.currentTarget.setPointerCapture(event.pointerId);
@@ -326,11 +342,38 @@ export function TideCurve({ forecast, unit, previewPoint, onPreviewChange }: Tid
   }
 
   function handlePointerMove(event: ReactPointerEvent<SVGSVGElement>) {
+    if (activePointerIdRef.current !== null) {
+      if (event.pointerId !== activePointerIdRef.current) {
+        return;
+      }
+    } else if (event.pointerType === 'touch' && event.isPrimary === false) {
+      return;
+    }
     updatePreviewFromEvent(event);
   }
 
   function handlePointerEnd(event: ReactPointerEvent<SVGSVGElement>) {
+    if (activePointerIdRef.current !== null && event.pointerId !== activePointerIdRef.current) {
+      return;
+    }
+    if (
+      event.pointerType === 'touch' &&
+      event.isPrimary === false &&
+      activePointerIdRef.current !== event.pointerId
+    ) {
+      return;
+    }
     releaseCapture(event);
+    if (previewPoint !== null) {
+      onPreviewChange(null);
+    }
+  }
+
+  function handleLostPointerCapture(event: ReactPointerEvent<SVGSVGElement>) {
+    if (activePointerIdRef.current !== event.pointerId) {
+      return;
+    }
+    activePointerIdRef.current = null;
     if (previewPoint !== null) {
       onPreviewChange(null);
     }
@@ -342,19 +385,26 @@ export function TideCurve({ forecast, unit, previewPoint, onPreviewChange }: Tid
     }
   }
 
+  const isToday = forecast.dayOffset === 0;
+
   return (
-    <section className="tide-curve-section" aria-label="24-hour tide curve">
+    <section
+      className="tide-curve-section"
+      aria-label={isToday ? "Today's 24-hour tide curve" : "Tomorrow's 24-hour tide curve"}
+    >
       <div className="tide-curve-frame">
         <svg
           ref={svgRef}
           className="tide-curve-svg"
           viewBox={`0 0 ${SVG_WIDTH} ${SVG_HEIGHT}`}
+          data-scrub-surface="true"
           role="img"
           aria-label={buildAriaLabel(forecast, unit)}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerEnd}
           onPointerCancel={handlePointerEnd}
+          onLostPointerCapture={handleLostPointerCapture}
           onPointerLeave={handlePointerLeave}
         >
           <defs>
@@ -395,24 +445,26 @@ export function TideCurve({ forecast, unit, previewPoint, onPreviewChange }: Tid
             ) : null,
           )}
 
-          <g pointerEvents="none">
-            <line
-              className="tide-curve-now-line"
-              x1={nowX}
-              y1={HAIRLINE_TOP_Y}
-              x2={nowX}
-              y2={BASELINE_Y}
-            />
-            <text
-              className="tide-curve-now-label"
-              x={nowLabelX}
-              y={10}
-              textAnchor="middle"
-            >
-              Now
-            </text>
-            <circle className="tide-curve-now-dot" cx={nowX} cy={nowY} r={3.5} />
-          </g>
+          {isToday ? (
+            <g pointerEvents="none">
+              <line
+                className="tide-curve-now-line"
+                x1={nowX}
+                y1={HAIRLINE_TOP_Y}
+                x2={nowX}
+                y2={BASELINE_Y}
+              />
+              <text
+                className="tide-curve-now-label"
+                x={nowLabelX}
+                y={10}
+                textAnchor="middle"
+              >
+                Now
+              </text>
+              <circle className="tide-curve-now-dot" cx={nowX} cy={nowY} r={3.5} />
+            </g>
+          ) : null}
 
           {positionedLabels.map((item) => {
             const isHigh = item.type === 'High';
