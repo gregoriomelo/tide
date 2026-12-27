@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { TouchEvent as ReactTouchEvent } from 'react';
 import {
   ErrorNotice,
   InlandNotice,
@@ -10,6 +11,7 @@ import { LocationBar } from './components/LocationBar';
 import { TideCurve } from './components/TideCurve';
 import { TideHero } from './components/TideHero';
 import { TideTimeline } from './components/TideTimeline';
+import { WaveCurve } from './components/WaveCurve';
 import {
   fetchMarineData,
   formatCoordinates,
@@ -18,6 +20,7 @@ import {
 } from './lib/api';
 import { buildTideForecast } from './lib/tideMath';
 import type {
+  DayOffset,
   GeocodingResult,
   LocationTarget,
   MarineApiResponse,
@@ -29,6 +32,8 @@ type AppStatus = 'loading' | 'ready' | 'location-unavailable' | 'inland' | 'erro
 
 const UNIT_STORAGE_KEY = 'tide.unit';
 const CLOCK_REFRESH_MS = 60_000;
+const SWIPE_MIN_DISTANCE_PX = 48;
+const SWIPE_DIRECTION_RATIO = 1.3;
 
 function readStoredUnit(): Unit {
   try {
@@ -71,11 +76,13 @@ function formatCitySubtitle(city: GeocodingResult): string | undefined {
 export function App() {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const activeControllerRef = useRef<AbortController | null>(null);
+  const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
 
   const [unit, setUnit] = useState<Unit>(readStoredUnit);
   const [location, setLocation] = useState<LocationTarget | null>(null);
   const [status, setStatus] = useState<AppStatus>('loading');
   const [marineResponse, setMarineResponse] = useState<MarineApiResponse | null>(null);
+  const [selectedDay, setSelectedDay] = useState<DayOffset>(0);
   const [previewPoint, setPreviewPoint] = useState<TidePoint | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [focusTick, setFocusTick] = useState(0);
@@ -99,7 +106,7 @@ export function App() {
         return;
       }
       const fetchedAt = Date.now();
-      const nextForecast = buildTideForecast(data, fetchedAt);
+      const nextForecast = buildTideForecast(data, fetchedAt, 0);
       if (!nextForecast) {
         setMarineResponse(null);
         setStatus('inland');
@@ -116,6 +123,7 @@ export function App() {
     async (target: LocationTarget) => {
       const controller = beginRequest();
       setLocation(target);
+      setSelectedDay(0);
       setPreviewPoint(null);
       setMarineResponse(null);
       setStatus('loading');
@@ -140,6 +148,7 @@ export function App() {
 
   const loadCurrentLocation = useCallback(async () => {
     const controller = beginRequest();
+    setSelectedDay(0);
     setPreviewPoint(null);
     setMarineResponse(null);
     setStatus('loading');
@@ -238,10 +247,86 @@ export function App() {
     };
   }, [status, marineResponse]);
 
-  const forecast = useMemo(
-    () => (marineResponse ? buildTideForecast(marineResponse, nowMs) : null),
+  const todayForecast = useMemo(
+    () => (marineResponse ? buildTideForecast(marineResponse, nowMs, 0) : null),
     [marineResponse, nowMs],
   );
+
+  const tomorrowForecast = useMemo(
+    () => (marineResponse ? buildTideForecast(marineResponse, nowMs, 1) : null),
+    [marineResponse, nowMs],
+  );
+
+  const hasTomorrow = tomorrowForecast !== null;
+  const forecast = selectedDay === 1 ? tomorrowForecast : todayForecast;
+
+  const handleSelectDay = useCallback(
+    (day: DayOffset) => {
+      if (day === 1 && !hasTomorrow) {
+        return;
+      }
+      setSelectedDay(day);
+      setPreviewPoint(null);
+    },
+    [hasTomorrow],
+  );
+
+  const handleTouchStart = useCallback(
+    (event: ReactTouchEvent<HTMLElement>) => {
+      if (status !== 'ready' || !forecast || event.touches.length !== 1) {
+        swipeStartRef.current = null;
+        return;
+      }
+      if (
+        event.target instanceof Element &&
+        event.target.closest('[data-scrub-surface="true"]') !== null
+      ) {
+        swipeStartRef.current = null;
+        return;
+      }
+      const touch = event.touches[0];
+      if (!touch) {
+        swipeStartRef.current = null;
+        return;
+      }
+      swipeStartRef.current = { x: touch.clientX, y: touch.clientY };
+    },
+    [forecast, status],
+  );
+
+  const handleTouchEnd = useCallback(
+    (event: ReactTouchEvent<HTMLElement>) => {
+      const start = swipeStartRef.current;
+      swipeStartRef.current = null;
+      if (!start || status !== 'ready' || !forecast) {
+        return;
+      }
+      const touch = event.changedTouches[0];
+      if (!touch) {
+        return;
+      }
+      const dx = touch.clientX - start.x;
+      const dy = touch.clientY - start.y;
+      if (
+        Math.abs(dx) < SWIPE_MIN_DISTANCE_PX ||
+        Math.abs(dx) <= Math.abs(dy) * SWIPE_DIRECTION_RATIO
+      ) {
+        return;
+      }
+      if (dx <= -SWIPE_MIN_DISTANCE_PX) {
+        if (hasTomorrow) {
+          handleSelectDay(1);
+        }
+      } else if (dx >= SWIPE_MIN_DISTANCE_PX) {
+        handleSelectDay(0);
+      }
+    },
+    [forecast, handleSelectDay, hasTomorrow, status],
+  );
+
+  const handleTouchCancel = useCallback(() => {
+    swipeStartRef.current = null;
+  }, []);
 
   const handleSelectCity = useCallback(
     (city: GeocodingResult) => {
@@ -299,7 +384,12 @@ export function App() {
         inputRef={inputRef}
       />
 
-      <main className="app-main">
+      <main
+        className="app-main"
+        onTouchStart={handleTouchStart}
+        onTouchEnd={handleTouchEnd}
+        onTouchCancel={handleTouchCancel}
+      >
         {status === 'loading' ? <LoadingSkeleton /> : null}
 
         {status === 'location-unavailable' ? (
@@ -314,8 +404,33 @@ export function App() {
 
         {status === 'ready' && forecast ? (
           <>
+            <div className="day-switcher" role="group" aria-label="Forecast day">
+              <button
+                type="button"
+                className="day-switcher-button"
+                aria-pressed={selectedDay === 0}
+                onClick={() => handleSelectDay(0)}
+              >
+                Today
+              </button>
+              <button
+                type="button"
+                className="day-switcher-button"
+                aria-pressed={selectedDay === 1}
+                disabled={!hasTomorrow}
+                onClick={() => handleSelectDay(1)}
+              >
+                Tomorrow
+              </button>
+            </div>
             <TideHero forecast={forecast} unit={unit} previewPoint={previewPoint} />
             <TideCurve
+              forecast={forecast}
+              unit={unit}
+              previewPoint={previewPoint}
+              onPreviewChange={setPreviewPoint}
+            />
+            <WaveCurve
               forecast={forecast}
               unit={unit}
               previewPoint={previewPoint}

@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GeocodingResult, MarineApiResponse } from './types/tide';
@@ -34,20 +34,24 @@ import { App } from './App';
 function createMarineResponse(options?: {
   amplitude?: number;
   waveHeight?: number | null;
+  waveHeights?: (hour: number, dayIndex: number) => number | null;
   allNullHeights?: boolean;
   latitude?: number;
   longitude?: number;
 }): MarineApiResponse {
   const amplitude = options?.amplitude ?? 1.0;
   const waveHeight = options?.waveHeight === undefined ? 0.8 : options.waveHeight;
+  const waveHeights = options?.waveHeights;
   const allNullHeights = options?.allNullHeights ?? false;
 
-  const dates = ['2026-12-25', '2026-12-26', '2026-12-27'];
+  // 96 hours covering past_days=1 (2026-12-25) + forecast_days=3 (2026-12-26..2026-12-28).
+  const dates = ['2026-12-25', '2026-12-26', '2026-12-27', '2026-12-28'];
   const time: string[] = [];
   const seaLevel: (number | null)[] = [];
   const waves: (number | null)[] = [];
 
-  for (const date of dates) {
+  for (let dayIndex = 0; dayIndex < dates.length; dayIndex += 1) {
+    const date = dates[dayIndex];
     for (let hour = 0; hour < 24; hour += 1) {
       time.push(`${date}T${String(hour).padStart(2, '0')}:00`);
       if (allNullHeights) {
@@ -56,7 +60,7 @@ function createMarineResponse(options?: {
         const value = amplitude * Math.cos(((hour - 1) / 12) * 2 * Math.PI);
         seaLevel.push(Number(value.toFixed(3)));
       }
-      waves.push(waveHeight);
+      waves.push(waveHeights ? waveHeights(hour, dayIndex) : waveHeight);
     }
   }
 
@@ -491,5 +495,206 @@ describe('App', () => {
     expect(within(hero).getByText('High')).toBeInTheDocument();
     expect(within(hero).getByText('High tide now · Next low at 19:00 · in 6h 10m')).toBeInTheDocument();
     expect(within(hero).queryByText(/Next high/i)).not.toBeInTheDocument();
+  });
+
+  it('switches between Today and Tomorrow via the day switcher buttons', async () => {
+    const user = userEvent.setup();
+    mockGetCurrentPosition.mockResolvedValue({ latitude: -22.9068, longitude: -43.1729 });
+    mockReverseGeocode.mockResolvedValue('Rio de Janeiro, BR');
+    mockFetchMarineData.mockResolvedValue(createMarineResponse({ amplitude: 1.0, waveHeight: 0.8 }));
+
+    render(<App />);
+
+    await screen.findByRole('region', { name: 'Current tide' });
+    const switcher = screen.getByRole('group', { name: 'Forecast day' });
+    const todayButton = within(switcher).getByRole('button', { name: 'Today' });
+    const tomorrowButton = within(switcher).getByRole('button', { name: 'Tomorrow' });
+
+    expect(todayButton).toHaveAttribute('aria-pressed', 'true');
+    expect(tomorrowButton).toHaveAttribute('aria-pressed', 'false');
+    expect(document.querySelector('.tide-curve-now-line')).toBeInTheDocument();
+    expect(document.querySelector('.wave-curve-now-line')).toBeInTheDocument();
+    expect(screen.getByText('Now')).toBeInTheDocument();
+
+    await user.click(tomorrowButton);
+
+    expect(todayButton).toHaveAttribute('aria-pressed', 'false');
+    expect(tomorrowButton).toHaveAttribute('aria-pressed', 'true');
+
+    const tomorrowHero = screen.getByRole('region', { name: "Tomorrow's tide" });
+    expect(within(tomorrowHero).getByText(/TOMORROW/)).toBeInTheDocument();
+    expect(document.querySelector('.tide-curve-now-line')).not.toBeInTheDocument();
+    expect(document.querySelector('.wave-curve-now-line')).not.toBeInTheDocument();
+    expect(screen.queryByText('Now')).not.toBeInTheDocument();
+
+    const tomorrowTimeline = screen.getByRole('region', { name: "Tomorrow's tide turns" });
+    expect(within(tomorrowTimeline).getByRole('heading', { name: 'TOMORROW' })).toBeInTheDocument();
+
+    await user.click(todayButton);
+
+    expect(todayButton).toHaveAttribute('aria-pressed', 'true');
+    expect(tomorrowButton).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByRole('region', { name: 'Current tide' })).toBeInTheDocument();
+    expect(document.querySelector('.tide-curve-now-line')).toBeInTheDocument();
+    expect(document.querySelector('.wave-curve-now-line')).toBeInTheDocument();
+    expect(screen.getByText('Now')).toBeInTheDocument();
+    const todayTimeline = screen.getByRole('region', { name: "Today's tide turns" });
+    expect(within(todayTimeline).getByRole('heading', { name: 'TODAY' })).toBeInTheDocument();
+  });
+
+  it('switches to Tomorrow on left swipe and back to Today on right swipe on main content', async () => {
+    mockGetCurrentPosition.mockResolvedValue({ latitude: -22.9068, longitude: -43.1729 });
+    mockReverseGeocode.mockResolvedValue('Rio de Janeiro, BR');
+    mockFetchMarineData.mockResolvedValue(createMarineResponse({ amplitude: 1.0, waveHeight: 0.8 }));
+
+    render(<App />);
+
+    const hero = await screen.findByRole('region', { name: 'Current tide' });
+
+    fireEvent.touchStart(hero, { touches: [{ clientX: 240, clientY: 120 }] });
+    fireEvent.touchEnd(hero, { changedTouches: [{ clientX: 120, clientY: 126 }] });
+
+    expect(screen.getByRole('region', { name: "Tomorrow's tide" })).toBeInTheDocument();
+    const switcher = screen.getByRole('group', { name: 'Forecast day' });
+    expect(within(switcher).getByRole('button', { name: 'Tomorrow' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+
+    const timeline = screen.getByRole('region', { name: "Tomorrow's tide turns" });
+    fireEvent.touchStart(timeline, { touches: [{ clientX: 100, clientY: 180 }] });
+    fireEvent.touchEnd(timeline, { changedTouches: [{ clientX: 220, clientY: 175 }] });
+
+    expect(screen.getByRole('region', { name: 'Current tide' })).toBeInTheDocument();
+    expect(within(switcher).getByRole('button', { name: 'Today' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+  });
+
+  it('does not switch days when swiping left directly on tide or wave scrub surfaces', async () => {
+    mockGetCurrentPosition.mockResolvedValue({ latitude: -22.9068, longitude: -43.1729 });
+    mockReverseGeocode.mockResolvedValue('Rio de Janeiro, BR');
+    mockFetchMarineData.mockResolvedValue(createMarineResponse({ amplitude: 1.0, waveHeight: 0.8 }));
+
+    render(<App />);
+
+    await screen.findByRole('region', { name: 'Current tide' });
+    const tideSvg = screen.getByRole('img', { name: /24-hour tide curve/i });
+    const waveSvg = screen.getByRole('img', { name: /wave height curve/i });
+
+    expect(tideSvg).toHaveAttribute('data-scrub-surface', 'true');
+    expect(waveSvg).toHaveAttribute('data-scrub-surface', 'true');
+
+    fireEvent.touchStart(tideSvg, { touches: [{ clientX: 240, clientY: 100 }] });
+    fireEvent.touchEnd(tideSvg, { changedTouches: [{ clientX: 100, clientY: 100 }] });
+
+    expect(screen.getByRole('region', { name: 'Current tide' })).toBeInTheDocument();
+
+    fireEvent.touchStart(waveSvg, { touches: [{ clientX: 240, clientY: 40 }] });
+    fireEvent.touchEnd(waveSvg, { changedTouches: [{ clientX: 100, clientY: 40 }] });
+
+    expect(screen.getByRole('region', { name: 'Current tide' })).toBeInTheDocument();
+    const switcher = screen.getByRole('group', { name: 'Forecast day' });
+    expect(within(switcher).getByRole('button', { name: 'Today' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+  });
+
+  it('renders WaveCurve with WAVES header and range when present and omits it when wave_height is all null', async () => {
+    const user = userEvent.setup();
+    mockGetCurrentPosition.mockResolvedValue({ latitude: -22.9068, longitude: -43.1729 });
+    mockReverseGeocode.mockResolvedValue('Rio de Janeiro, BR');
+    mockFetchMarineData.mockResolvedValueOnce(
+      createMarineResponse({
+        amplitude: 1.0,
+        waveHeights: (hour) => (hour < 12 ? 0.6 : 1.4),
+      }),
+    );
+
+    render(<App />);
+
+    const waveSection = await screen.findByRole('region', { name: "Today's wave height" });
+    expect(within(waveSection).getByText('WAVES')).toBeInTheDocument();
+    expect(within(waveSection).getByText('0.6\u20131.4 m')).toBeInTheDocument();
+    expect(
+      within(waveSection).getByRole('img', { name: /wave height curve, 0\.6\u20131\.4 m/i }),
+    ).toBeInTheDocument();
+
+    mockSearchCities.mockResolvedValue([
+      {
+        id: 404,
+        name: 'Cascais',
+        country: 'Portugal',
+        countryCode: 'PT',
+        latitude: 38.6979,
+        longitude: -9.4215,
+      },
+    ]);
+    mockFetchMarineData.mockResolvedValueOnce(
+      createMarineResponse({ amplitude: 1.0, waveHeight: null }),
+    );
+
+    const cityInput = screen.getByRole('combobox', { name: 'Enter a coastal city' });
+    await user.click(cityInput);
+    await user.clear(cityInput);
+    await user.type(cityInput, 'Cascais');
+    await user.click(await screen.findByRole('option', { name: /Cascais/i }));
+
+    await waitFor(() => {
+      expect(cityInput).toHaveValue('Cascais');
+    });
+    await screen.findByRole('region', { name: 'Current tide' });
+    expect(screen.queryByText('WAVES')).not.toBeInTheDocument();
+    expect(screen.queryByRole('img', { name: /wave height curve/i })).not.toBeInTheDocument();
+  });
+
+  it('resets selectedDay back to Today when switching to a new city', async () => {
+    const user = userEvent.setup();
+    mockGetCurrentPosition.mockResolvedValue({ latitude: -22.9068, longitude: -43.1729 });
+    mockReverseGeocode.mockResolvedValue('Rio de Janeiro, BR');
+    mockSearchCities.mockResolvedValue([
+      {
+        id: 101,
+        name: 'Lisbon',
+        country: 'Portugal',
+        countryCode: 'PT',
+        latitude: 38.7223,
+        longitude: -9.1393,
+      },
+    ]);
+    mockFetchMarineData
+      .mockResolvedValueOnce(createMarineResponse({ amplitude: 1.0, waveHeight: 0.8 }))
+      .mockResolvedValueOnce(createMarineResponse({ amplitude: 1.4, waveHeight: 1.1 }));
+
+    render(<App />);
+
+    await screen.findByRole('region', { name: 'Current tide' });
+    const switcher = screen.getByRole('group', { name: 'Forecast day' });
+    await user.click(within(switcher).getByRole('button', { name: 'Tomorrow' }));
+    expect(screen.getByRole('region', { name: "Tomorrow's tide" })).toBeInTheDocument();
+
+    const cityInput = screen.getByRole('combobox', { name: 'Enter a coastal city' });
+    await user.click(cityInput);
+    await user.clear(cityInput);
+    await user.type(cityInput, 'Lisbon');
+    await user.click(await screen.findByRole('option', { name: /Lisbon/i }));
+
+    await waitFor(() => {
+      expect(cityInput).toHaveValue('Lisbon');
+    });
+    expect(await screen.findByRole('region', { name: 'Current tide' })).toBeInTheDocument();
+    const nextSwitcher = screen.getByRole('group', { name: 'Forecast day' });
+    expect(within(nextSwitcher).getByRole('button', { name: 'Today' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    expect(within(nextSwitcher).getByRole('button', { name: 'Tomorrow' })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    );
+    const timeline = screen.getByRole('region', { name: "Today's tide turns" });
+    expect(within(timeline).getByRole('heading', { name: 'TODAY' })).toBeInTheDocument();
   });
 });
