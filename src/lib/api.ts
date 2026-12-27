@@ -50,7 +50,7 @@ export async function fetchMarineData(
   url.searchParams.set('cell_selection', 'sea');
   url.searchParams.set('timezone', 'auto');
   url.searchParams.set('past_days', '1');
-  url.searchParams.set('forecast_days', '2');
+  url.searchParams.set('forecast_days', '3');
 
   const response = await fetch(url.toString(), { signal });
   if (!response.ok) {

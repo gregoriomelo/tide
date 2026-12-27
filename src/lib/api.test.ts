@@ -58,7 +58,7 @@ describe('api', () => {
       expect(url.searchParams.get('cell_selection')).toBe('sea');
       expect(url.searchParams.get('timezone')).toBe('auto');
       expect(url.searchParams.get('past_days')).toBe('1');
-      expect(url.searchParams.get('forecast_days')).toBe('2');
+      expect(url.searchParams.get('forecast_days')).toBe('3');
       expect(init?.signal).toBe(controller.signal);
     });
 

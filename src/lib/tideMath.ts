@@ -1,4 +1,5 @@
 import type {
+  DayOffset,
   ExtremeType,
   MarineApiResponse,
   TideExtreme,
@@ -10,12 +11,20 @@ import type {
 
 const METERS_TO_FEET = 3.28084;
 const UNICODE_MINUS = '\u2212';
+const EN_DASH = '\u2013';
 const MINUTES_PER_DAY = 1440;
+const MS_PER_DAY = 86_400_000;
 const CURVE_STEP_MINUTES = 10;
 const SCAN_STEP_MINUTES = 5;
 const STAGE_EXTREME_WINDOW_MINUTES = 15;
 const SLOPE_PROBE_MINUTES = 5;
 const MIN_PROMINENCE_METERS = 0.02;
+const DISPLAY_DATE_FORMATTER = new Intl.DateTimeFormat('en-US', {
+  weekday: 'short',
+  month: 'short',
+  day: 'numeric',
+  timeZone: 'UTC',
+});
 
 interface RawSample {
   minute: number;
@@ -155,6 +164,18 @@ export function formatWave(meters: number, unit: Unit): string {
   return `~ ${absFormatted} ${unit} waves`;
 }
 
+export function formatWaveRange(minMeters: number, maxMeters: number, unit: Unit): string {
+  const factor = unit === 'ft' ? METERS_TO_FEET : 1;
+  const minValue = Math.abs(Number((minMeters * factor).toFixed(1)));
+  const maxValue = Math.abs(Number((maxMeters * factor).toFixed(1)));
+  const low = Math.min(minValue, maxValue).toFixed(1);
+  const high = Math.max(minValue, maxValue).toFixed(1);
+  if (low === high) {
+    return `${low} ${unit}`;
+  }
+  return `${low}${EN_DASH}${high} ${unit}`;
+}
+
 export function formatDuration(minutes: number): string {
   const total = Math.max(0, Math.round(minutes));
   const hours = Math.floor(total / 60);
@@ -168,22 +189,27 @@ export function formatDuration(minutes: number): string {
   return `${hours}h ${mins}m`;
 }
 
-function findTodayStartIndex(times: string[], dateKey: string): number | null {
+function formatDisplayDateLabel(utcOffsetSeconds: number, timestampMs: number): string {
+  const shifted = new Date(timestampMs + utcOffsetSeconds * 1000);
+  return DISPLAY_DATE_FORMATTER.format(shifted);
+}
+
+function findDayStartIndex(times: string[], dateKey: string): number | null {
   const midnightIndex = times.indexOf(`${dateKey}T00:00`);
   if (midnightIndex !== -1) {
     return midnightIndex;
   }
 
   const prefix = `${dateKey}T`;
-  const firstTodayIndex = times.findIndex((entry) => entry.startsWith(prefix));
-  if (firstTodayIndex === -1) {
+  const firstDayIndex = times.findIndex((entry) => entry.startsWith(prefix));
+  if (firstDayIndex === -1) {
     return null;
   }
 
-  const entry = times[firstTodayIndex];
+  const entry = times[firstDayIndex];
   const hourPart = entry?.slice(prefix.length, prefix.length + 2) ?? '0';
   const hour = Number.parseInt(hourPart, 10);
-  return Number.isFinite(hour) ? firstTodayIndex - hour : firstTodayIndex;
+  return Number.isFinite(hour) ? firstDayIndex - hour : firstDayIndex;
 }
 
 function computeProminence(
@@ -337,19 +363,20 @@ function detectExtrema(heights: (number | null)[], todayStartIndex: number): Raw
 function toTideExtreme(
   raw: RawExtreme,
   waves: (number | null)[],
-  todayStartIndex: number,
-  nowMinuteOfDay: number,
+  dayStartIndex: number,
+  nowRelativeMinute: number,
+  dayOffset: DayOffset,
 ): TideExtreme {
-  const isTomorrow = raw.rawMinute >= MINUTES_PER_DAY;
+  const isTomorrow = dayOffset === 0 && raw.rawMinute >= MINUTES_PER_DAY;
   const minuteOfDay = isTomorrow ? raw.rawMinute - MINUTES_PER_DAY : raw.rawMinute;
-  const minutesFromNow = raw.rawMinute - nowMinuteOfDay;
+  const minutesFromNow = raw.rawMinute - nowRelativeMinute;
   return {
     type: raw.type,
     minuteOfDay,
     timeLabel: formatClockMinute(minuteOfDay),
     heightMeters: raw.heightMeters,
-    waveMeters: interpolateWave(waves, todayStartIndex + raw.rawMinute / 60),
-    isPast: !isTomorrow && raw.rawMinute < nowMinuteOfDay,
+    waveMeters: interpolateWave(waves, dayStartIndex + raw.rawMinute / 60),
+    isPast: dayOffset === 0 && !isTomorrow && raw.rawMinute < nowRelativeMinute,
     isTomorrow,
     minutesFromNow,
   };
@@ -400,6 +427,7 @@ function classifyStage(
 export function buildTideForecast(
   response: MarineApiResponse,
   nowMs: number = Date.now(),
+  dayOffset: DayOffset = 0,
 ): TideForecast | null {
   const { time, sea_level_height_msl, wave_height } = response.hourly;
   const length = Math.min(time.length, sea_level_height_msl.length);
@@ -412,15 +440,27 @@ export function buildTideForecast(
     return null;
   }
 
+  const times = time.slice(0, length);
   const localNow = getCityLocalNow(response.utc_offset_seconds, nowMs);
-  const todayStartIndex = findTodayStartIndex(time.slice(0, length), localNow.dateKey);
-  if (todayStartIndex === null) {
+  const targetMs = nowMs + dayOffset * MS_PER_DAY;
+  const targetLocal =
+    dayOffset === 0 ? localNow : getCityLocalNow(response.utc_offset_seconds, targetMs);
+  const targetDateKey = targetLocal.dateKey;
+  const displayDateLabel = formatDisplayDateLabel(response.utc_offset_seconds, targetMs);
+
+  const todayStartIndex = findDayStartIndex(times, localNow.dateKey);
+  const targetDayStartIndex =
+    dayOffset === 0
+      ? todayStartIndex
+      : (findDayStartIndex(times, targetDateKey) ??
+        (todayStartIndex !== null ? todayStartIndex + dayOffset * 24 : null));
+  if (targetDayStartIndex === null) {
     return null;
   }
 
   const curvePoints: TidePoint[] = [];
   for (let minuteOfDay = 0; minuteOfDay <= MINUTES_PER_DAY; minuteOfDay += CURVE_STEP_MINUTES) {
-    const index = todayStartIndex + minuteOfDay / 60;
+    const index = targetDayStartIndex + minuteOfDay / 60;
     const heightMeters = interpolateSpline(heights, index);
     if (heightMeters === null) {
       continue;
@@ -439,18 +479,33 @@ export function buildTideForecast(
 
   let minHeightMeters = Infinity;
   let maxHeightMeters = -Infinity;
+  let minWave = Infinity;
+  let maxWave = -Infinity;
   for (const point of curvePoints) {
     if (point.heightMeters < minHeightMeters) minHeightMeters = point.heightMeters;
     if (point.heightMeters > maxHeightMeters) maxHeightMeters = point.heightMeters;
+    if (point.waveMeters !== null) {
+      if (point.waveMeters < minWave) minWave = point.waveMeters;
+      if (point.waveMeters > maxWave) maxWave = point.waveMeters;
+    }
   }
+  const minWaveMeters = Number.isFinite(minWave) ? minWave : null;
+  const maxWaveMeters = Number.isFinite(maxWave) ? maxWave : null;
 
-  const nowIndex = todayStartIndex + localNow.minuteOfDay / 60;
+  const nowRelativeMinute = localNow.minuteOfDay - dayOffset * MINUTES_PER_DAY;
+  const nowIndex =
+    dayOffset === 0
+      ? targetDayStartIndex + localNow.minuteOfDay / 60
+      : todayStartIndex !== null
+        ? todayStartIndex + localNow.minuteOfDay / 60
+        : targetDayStartIndex + nowRelativeMinute / 60;
+
   let currentHeightMeters = interpolateSpline(heights, nowIndex);
   if (currentHeightMeters === null) {
     let closestPoint = curvePoints[0];
     let bestDistance = Infinity;
     for (const point of curvePoints) {
-      const distance = Math.abs(point.minuteOfDay - localNow.minuteOfDay);
+      const distance = Math.abs(point.minuteOfDay - nowRelativeMinute);
       if (distance < bestDistance) {
         closestPoint = point;
         bestDistance = distance;
@@ -462,34 +517,49 @@ export function buildTideForecast(
     currentHeightMeters = closestPoint.heightMeters;
   }
 
-  const rawExtrema = detectExtrema(heights, todayStartIndex);
-  const todayExtremes = rawExtrema
-    .filter((extreme) => extreme.rawMinute >= 0 && extreme.rawMinute < MINUTES_PER_DAY)
-    .map((extreme) => toTideExtreme(extreme, wave_height, todayStartIndex, localNow.minuteOfDay));
+  const rawWaveAtNow = interpolateWave(wave_height, nowIndex);
+  const currentWaveMeters =
+    dayOffset === 0 ? rawWaveAtNow : (rawWaveAtNow ?? curvePoints[0]?.waveMeters ?? null);
 
-  const closestExtreme = findClosestExtremeInWindow(rawExtrema, localNow.minuteOfDay);
-  const nextAfterMinute = closestExtreme
-    ? Math.max(localNow.minuteOfDay, closestExtreme.rawMinute)
-    : localNow.minuteOfDay;
-  const nextRaw = rawExtrema.find((extreme) => extreme.rawMinute > nextAfterMinute) ?? null;
-  const nextTurn = nextRaw
-    ? toTideExtreme(nextRaw, wave_height, todayStartIndex, localNow.minuteOfDay)
-    : null;
+  const rawExtrema = detectExtrema(heights, targetDayStartIndex);
+  const extremes = rawExtrema
+    .filter((extreme) => extreme.rawMinute >= 0 && extreme.rawMinute < MINUTES_PER_DAY)
+    .map((extreme) =>
+      toTideExtreme(extreme, wave_height, targetDayStartIndex, nowRelativeMinute, dayOffset),
+    );
+
+  const closestExtreme = findClosestExtremeInWindow(rawExtrema, nowRelativeMinute);
+  let nextTurn: TideExtreme | null;
+  if (dayOffset === 0) {
+    const nextAfterMinute = closestExtreme
+      ? Math.max(localNow.minuteOfDay, closestExtreme.rawMinute)
+      : localNow.minuteOfDay;
+    const nextRaw = rawExtrema.find((extreme) => extreme.rawMinute > nextAfterMinute) ?? null;
+    nextTurn = nextRaw
+      ? toTideExtreme(nextRaw, wave_height, targetDayStartIndex, nowRelativeMinute, 0)
+      : null;
+  } else {
+    nextTurn = extremes[0] ?? null;
+  }
 
   const stage = classifyStage(heights, nowIndex, currentHeightMeters, closestExtreme);
 
   return {
-    dateKey: localNow.dateKey,
+    dayOffset,
+    dateKey: targetDateKey,
+    displayDateLabel,
     timezoneAbbreviation: response.timezone_abbreviation,
     nowMinuteOfDay: localNow.minuteOfDay,
     nowTimeLabel: localNow.timeLabel,
     currentHeightMeters,
-    currentWaveMeters: interpolateWave(wave_height, nowIndex),
+    currentWaveMeters,
     stage,
     nextTurn,
-    todayExtremes,
+    extremes,
     curvePoints,
     minHeightMeters,
     maxHeightMeters,
+    minWaveMeters,
+    maxWaveMeters,
   };
 }

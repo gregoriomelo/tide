@@ -76,7 +76,7 @@ function computeVerticalScale(
     if (point.heightMeters < minHeight) minHeight = point.heightMeters;
     if (point.heightMeters > maxHeight) maxHeight = point.heightMeters;
   }
-  for (const extreme of forecast.todayExtremes) {
+  for (const extreme of forecast.extremes) {
     if (extreme.heightMeters < minHeight) minHeight = extreme.heightMeters;
     if (extreme.heightMeters > maxHeight) maxHeight = extreme.heightMeters;
   }
@@ -258,10 +258,10 @@ function findNearestPoint(points: TidePoint[], clientX: number, rect: DOMRect): 
 
 function buildAriaLabel(forecast: TideForecast, unit: Unit): string {
   const rangeText = `24-hour tide curve from ${formatHeight(forecast.minHeightMeters, unit)} to ${formatHeight(forecast.maxHeightMeters, unit)}`;
-  if (forecast.todayExtremes.length === 0) {
+  if (forecast.extremes.length === 0) {
     return `${rangeText}.`;
   }
-  const turns = forecast.todayExtremes
+  const turns = forecast.extremes
     .map((extreme) => `${extreme.type} at ${extreme.timeLabel} (${formatHeight(extreme.heightMeters, unit)})`)
     .join(', ');
   return `${rangeText}. ${turns}.`;
@@ -286,7 +286,7 @@ export function TideCurve({ forecast, unit, previewPoint, onPreviewChange }: Tid
     };
   });
 
-  const positionedLabels = positionExtremeLabels(forecast.todayExtremes, yForHeight, unit);
+  const positionedLabels = positionExtremeLabels(forecast.extremes, yForHeight, unit);
   const nowX = xForMinute(forecast.nowMinuteOfDay);
   const nowY = yForHeight(forecast.currentHeightMeters);
   const nowLabelX = clamp(nowX, NOW_LABEL_MIN_X, NOW_LABEL_MAX_X);

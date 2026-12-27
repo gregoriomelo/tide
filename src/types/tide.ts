@@ -4,6 +4,8 @@ export type TideStage = 'Rising' | 'Falling' | 'High' | 'Low';
 
 export type ExtremeType = 'High' | 'Low';
 
+export type DayOffset = 0 | 1;
+
 export interface LocationTarget {
   name: string;
   subtitle?: string;
@@ -54,7 +56,9 @@ export interface TideExtreme {
 }
 
 export interface TideForecast {
+  dayOffset: DayOffset;
   dateKey: string;
+  displayDateLabel: string;
   timezoneAbbreviation: string;
   nowMinuteOfDay: number;
   nowTimeLabel: string;
@@ -62,8 +66,10 @@ export interface TideForecast {
   currentWaveMeters: number | null;
   stage: TideStage;
   nextTurn: TideExtreme | null;
-  todayExtremes: TideExtreme[];
+  extremes: TideExtreme[];
   curvePoints: TidePoint[];
   minHeightMeters: number;
   maxHeightMeters: number;
+  minWaveMeters: number | null;
+  maxWaveMeters: number | null;
 }

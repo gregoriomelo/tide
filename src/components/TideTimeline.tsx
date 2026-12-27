@@ -14,11 +14,11 @@ export function TideTimeline({ forecast, unit }: TideTimelineProps) {
     <section className="tide-timeline-section" aria-label="Today's tide turns">
       <h2 className="eyebrow tide-timeline-header">TODAY</h2>
 
-      {forecast.todayExtremes.length === 0 ? (
+      {forecast.extremes.length === 0 ? (
         <p className="tide-timeline-empty">No high or low turns detected today.</p>
       ) : (
         <ol className="tide-timeline-list">
-          {forecast.todayExtremes.map((extreme) => {
+          {forecast.extremes.map((extreme) => {
             const isNext =
               !extreme.isPast &&
               nextTodayTurn !== null &&

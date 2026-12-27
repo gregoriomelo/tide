@@ -5,6 +5,7 @@ import {
   formatDuration,
   formatHeight,
   formatWave,
+  formatWaveRange,
   getCityLocalNow,
   interpolateSpline,
   interpolateWave,
@@ -35,6 +36,8 @@ function makeSinusoidalResponse(options?: {
   phaseHours?: number;
   utcOffsetSeconds?: number;
   timezoneAbbreviation?: string;
+  startDate?: string;
+  totalHours?: number;
   waveFn?: (hourIndex: number) => number | null;
   heightOverride?: (hourIndex: number, computed: number) => number | null;
 }): MarineApiResponse {
@@ -42,8 +45,10 @@ function makeSinusoidalResponse(options?: {
   const phaseHours = options?.phaseHours ?? 0;
   const utcOffsetSeconds = options?.utcOffsetSeconds ?? -10800; // GMT-3
   const timezoneAbbreviation = options?.timezoneAbbreviation ?? 'GMT-3';
+  const startDate = options?.startDate ?? '2026-12-25';
+  const totalHours = options?.totalHours ?? 72;
 
-  const time = makeHourlyTimes('2026-12-25', 72);
+  const time = makeHourlyTimes(startDate, totalHours);
   const sea_level_height_msl = time.map((_, i) => {
     const t = i - 24;
     const computed = amplitude * Math.sin((2 * Math.PI * (t - phaseHours)) / 12);
@@ -162,6 +167,18 @@ describe('formatWave', () => {
   });
 });
 
+describe('formatWaveRange', () => {
+  it('formats distinct wave bounds with an en-dash in meters and feet', () => {
+    expect(formatWaveRange(0.4, 1.1, 'm')).toBe('0.4\u20131.1 m');
+    expect(formatWaveRange(0.4, 1.1, 'ft')).toBe('1.3\u20133.6 ft');
+  });
+
+  it('collapses bounds that round to the same 1-decimal value', () => {
+    expect(formatWaveRange(0.58, 0.62, 'm')).toBe('0.6 m');
+    expect(formatWaveRange(0.6, 0.6, 'm')).toBe('0.6 m');
+  });
+});
+
 describe('formatDuration', () => {
   it('formats minutes, exact hours, and mixed hours and minutes', () => {
     expect(formatDuration(45)).toBe('45m');
@@ -180,7 +197,9 @@ describe('buildTideForecast', () => {
     expect(forecast).not.toBeNull();
     if (!forecast) return;
 
+    expect(forecast.dayOffset).toBe(0);
     expect(forecast.dateKey).toBe('2026-12-26');
+    expect(forecast.displayDateLabel).toBe('Sat, Dec 26');
     expect(forecast.timezoneAbbreviation).toBe('GMT-3');
     expect(forecast.nowMinuteOfDay).toBe(660);
     expect(forecast.nowTimeLabel).toBe('11:00');
@@ -194,7 +213,7 @@ describe('buildTideForecast', () => {
     expect(forecast.curvePoints[144]?.timeLabel).toBe('24:00');
 
     // Extrema expected at 03:00 (180), 09:00 (540), 15:00 (900), 21:00 (1260)
-    expect(forecast.todayExtremes).toHaveLength(4);
+    expect(forecast.extremes).toHaveLength(4);
     const expected = [
       { type: 'High', minute: 180, isPast: true },
       { type: 'Low', minute: 540, isPast: true },
@@ -203,7 +222,7 @@ describe('buildTideForecast', () => {
     ] as const;
 
     expected.forEach((exp, idx) => {
-      const actual = forecast.todayExtremes[idx];
+      const actual = forecast.extremes[idx];
       expect(actual).toBeDefined();
       expect(actual?.type).toBe(exp.type);
       expect(Math.abs((actual?.minuteOfDay ?? -999) - exp.minute)).toBeLessThanOrEqual(2);
@@ -260,7 +279,7 @@ describe('buildTideForecast', () => {
     const forecast = buildTideForecast(response, nowMs);
 
     expect(forecast).not.toBeNull();
-    expect(forecast?.todayExtremes.every((e) => e.isPast)).toBe(true);
+    expect(forecast?.extremes.every((e) => e.isPast)).toBe(true);
     expect(forecast?.nextTurn?.type).toBe('High');
     expect(forecast?.nextTurn?.isTomorrow).toBe(true);
     expect(forecast?.nextTurn?.minutesFromNow).toBeGreaterThan(0);
@@ -293,7 +312,7 @@ describe('buildTideForecast', () => {
     expect(Number.isNaN(forecast.maxHeightMeters)).toBe(false);
     expect(forecast.curvePoints.length).toBeGreaterThan(0);
     expect(forecast.curvePoints.every((p) => Number.isFinite(p.heightMeters))).toBe(true);
-    expect(forecast.todayExtremes.every((e) => Number.isFinite(e.heightMeters))).toBe(true);
+    expect(forecast.extremes.every((e) => Number.isFinite(e.heightMeters))).toBe(true);
   });
 
   it('builds a complete forecast with null waves when all wave_height values are null', () => {
@@ -307,8 +326,10 @@ describe('buildTideForecast', () => {
     if (!forecast) return;
 
     expect(forecast.currentWaveMeters).toBeNull();
-    expect(forecast.todayExtremes.length).toBe(4);
-    expect(forecast.todayExtremes.every((e) => e.waveMeters === null)).toBe(true);
+    expect(forecast.minWaveMeters).toBeNull();
+    expect(forecast.maxWaveMeters).toBeNull();
+    expect(forecast.extremes.length).toBe(4);
+    expect(forecast.extremes.every((e) => e.waveMeters === null)).toBe(true);
     expect(forecast.nextTurn?.waveMeters).toBeNull();
     expect(forecast.curvePoints.every((p) => p.waveMeters === null)).toBe(true);
   });
@@ -341,9 +362,9 @@ describe('buildTideForecast', () => {
     const nowMs = localToUtcMs('2026-12-26T11:00:00', response.utc_offset_seconds);
     const forecast = buildTideForecast(response, nowMs);
 
-    expect(forecast?.todayExtremes).toHaveLength(2);
-    expect(forecast?.todayExtremes[0]?.type).toBe('High');
-    expect(forecast?.todayExtremes[1]?.type).toBe('Low');
+    expect(forecast?.extremes).toHaveLength(2);
+    expect(forecast?.extremes[0]?.type).toBe('High');
+    expect(forecast?.extremes[1]?.type).toBe('Low');
   });
 
   it('classifies stage as High/Low when within ±15m of tomorrow midnight extreme', () => {
@@ -355,5 +376,113 @@ describe('buildTideForecast', () => {
     expect(forecast?.stage).toBe('High');
     expect(forecast?.nextTurn?.type).toBe('Low');
     expect(forecast?.nextTurn?.isTomorrow).toBe(true);
+  });
+
+  it('builds tomorrow forecast with dayOffset 1, 145 curve points, tomorrow extremes, and wave bounds', () => {
+    const response = makeSinusoidalResponse({
+      totalHours: 96,
+      waveFn: (i) => {
+        // Hours 48..72 correspond to 2026-12-27 00:00..24:00
+        if (i < 48 || i > 72) return 0.9;
+        return 0.4 + (0.7 * (i - 48)) / 24;
+      },
+    });
+    // 2026-12-26 11:00 local -> tomorrow is 2026-12-27
+    const nowMs = localToUtcMs('2026-12-26T11:00:00', response.utc_offset_seconds);
+    const forecast = buildTideForecast(response, nowMs, 1);
+
+    expect(forecast).not.toBeNull();
+    if (!forecast) return;
+
+    expect(forecast.dayOffset).toBe(1);
+    expect(forecast.dateKey).toBe('2026-12-27');
+    expect(forecast.displayDateLabel).toBe('Sun, Dec 27');
+    expect(forecast.curvePoints).toHaveLength(145);
+    expect(forecast.curvePoints[0]?.minuteOfDay).toBe(0);
+    expect(forecast.curvePoints[0]?.timeLabel).toBe('00:00');
+    expect(forecast.curvePoints[144]?.minuteOfDay).toBe(1440);
+    expect(forecast.curvePoints[144]?.timeLabel).toBe('24:00');
+
+    expect(forecast.extremes).toHaveLength(4);
+    const expected = [
+      { type: 'High', minute: 180, minutesFromNow: 960 },
+      { type: 'Low', minute: 540, minutesFromNow: 1320 },
+      { type: 'High', minute: 900, minutesFromNow: 1680 },
+      { type: 'Low', minute: 1260, minutesFromNow: 2040 },
+    ] as const;
+
+    expected.forEach((exp, idx) => {
+      const actual = forecast.extremes[idx];
+      expect(actual?.type).toBe(exp.type);
+      expect(Math.abs((actual?.minuteOfDay ?? -999) - exp.minute)).toBeLessThanOrEqual(2);
+      expect(actual?.isPast).toBe(false);
+      expect(actual?.isTomorrow).toBe(false);
+      expect(actual?.minutesFromNow).toBeGreaterThan(0);
+      expect(Math.abs((actual?.minutesFromNow ?? -999) - exp.minutesFromNow)).toBeLessThanOrEqual(
+        2,
+      );
+    });
+
+    expect(forecast.nextTurn).toEqual(forecast.extremes[0]);
+    expect(Number.isNaN(forecast.currentHeightMeters)).toBe(false);
+    expect(forecast.minWaveMeters).toBeCloseTo(0.4, 5);
+    expect(forecast.maxWaveMeters).toBeCloseTo(1.1, 5);
+  });
+
+  it('computes tomorrow relative to utc_offset_seconds across timezone rollover', () => {
+    const positiveResponse = makeSinusoidalResponse({
+      startDate: '2026-12-26',
+      totalHours: 96,
+      utcOffsetSeconds: 39600, // UTC+11
+      timezoneAbbreviation: 'AEDT',
+    });
+    // 2026-12-26T22:00Z is 2026-12-27 09:00 local -> tomorrow is 2026-12-28
+    const positiveForecast = buildTideForecast(
+      positiveResponse,
+      Date.parse('2026-12-26T22:00:00Z'),
+      1,
+    );
+    expect(positiveForecast?.dayOffset).toBe(1);
+    expect(positiveForecast?.dateKey).toBe('2026-12-28');
+    expect(positiveForecast?.displayDateLabel).toBe('Mon, Dec 28');
+
+    const negativeResponse = makeSinusoidalResponse({
+      startDate: '2026-12-25',
+      totalHours: 96,
+      utcOffsetSeconds: -10800, // UTC-3
+      timezoneAbbreviation: 'GMT-3',
+    });
+    // 2026-12-27T01:15Z is 2026-12-26 22:15 local -> tomorrow is 2026-12-27
+    const negativeForecast = buildTideForecast(
+      negativeResponse,
+      Date.parse('2026-12-27T01:15:00Z'),
+      1,
+    );
+    expect(negativeForecast?.dayOffset).toBe(1);
+    expect(negativeForecast?.dateKey).toBe('2026-12-27');
+    expect(negativeForecast?.displayDateLabel).toBe('Sun, Dec 27');
+  });
+
+  it('returns null wave bounds for tomorrow when all wave_height values are null', () => {
+    const response = makeSinusoidalResponse({
+      totalHours: 96,
+      waveFn: () => null,
+    });
+    const nowMs = localToUtcMs('2026-12-26T11:00:00', response.utc_offset_seconds);
+    const forecast = buildTideForecast(response, nowMs, 1);
+
+    expect(forecast).not.toBeNull();
+    expect(forecast?.minWaveMeters).toBeNull();
+    expect(forecast?.maxWaveMeters).toBeNull();
+    expect(forecast?.currentWaveMeters).toBeNull();
+  });
+
+  it('returns null for dayOffset 1 when tomorrow has no valid tide samples', () => {
+    const response = makeSinusoidalResponse({
+      totalHours: 48, // only 2026-12-25 and 2026-12-26
+    });
+    const nowMs = localToUtcMs('2026-12-26T11:00:00', response.utc_offset_seconds);
+
+    expect(buildTideForecast(response, nowMs, 1)).toBeNull();
   });
 });
