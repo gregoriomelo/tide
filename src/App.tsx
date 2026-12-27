@@ -258,7 +258,16 @@ export function App() {
   );
 
   const hasTomorrow = tomorrowForecast !== null;
-  const forecast = selectedDay === 1 ? tomorrowForecast : todayForecast;
+  const effectiveDay: DayOffset = selectedDay === 1 && tomorrowForecast ? 1 : 0;
+  const forecast = effectiveDay === 1 ? tomorrowForecast : todayForecast;
+  const effectivePreviewPoint = selectedDay === 1 && !hasTomorrow ? null : previewPoint;
+
+  useEffect(() => {
+    if (selectedDay === 1 && !hasTomorrow) {
+      setSelectedDay(0);
+      setPreviewPoint(null);
+    }
+  }, [hasTomorrow, selectedDay]);
 
   const handleSelectDay = useCallback(
     (day: DayOffset) => {
@@ -408,7 +417,7 @@ export function App() {
               <button
                 type="button"
                 className="day-switcher-button"
-                aria-pressed={selectedDay === 0}
+                aria-pressed={effectiveDay === 0}
                 onClick={() => handleSelectDay(0)}
               >
                 Today
@@ -416,24 +425,24 @@ export function App() {
               <button
                 type="button"
                 className="day-switcher-button"
-                aria-pressed={selectedDay === 1}
+                aria-pressed={effectiveDay === 1}
                 disabled={!hasTomorrow}
                 onClick={() => handleSelectDay(1)}
               >
                 Tomorrow
               </button>
             </div>
-            <TideHero forecast={forecast} unit={unit} previewPoint={previewPoint} />
+            <TideHero forecast={forecast} unit={unit} previewPoint={effectivePreviewPoint} />
             <TideCurve
               forecast={forecast}
               unit={unit}
-              previewPoint={previewPoint}
+              previewPoint={effectivePreviewPoint}
               onPreviewChange={setPreviewPoint}
             />
             <WaveCurve
               forecast={forecast}
               unit={unit}
-              previewPoint={previewPoint}
+              previewPoint={effectivePreviewPoint}
               onPreviewChange={setPreviewPoint}
             />
             <TideTimeline forecast={forecast} unit={unit} />

@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GeocodingResult, MarineApiResponse } from './types/tide';
@@ -696,5 +696,81 @@ describe('App', () => {
     );
     const timeline = screen.getByRole('region', { name: "Today's tide turns" });
     expect(within(timeline).getByRole('heading', { name: 'TODAY' })).toBeInTheDocument();
+  });
+
+  it('synchronizes scrubbing across TideHero, TideCurve, and WaveCurve and clears preview on fast tap', async () => {
+    mockGetCurrentPosition.mockResolvedValue({ latitude: -22.9068, longitude: -43.1729 });
+    mockReverseGeocode.mockResolvedValue('Rio de Janeiro, BR');
+    mockFetchMarineData.mockResolvedValue(
+      createMarineResponse({
+        amplitude: 1.0,
+        waveHeights: (hour) => (hour < 12 ? 0.6 : 1.4),
+      }),
+    );
+
+    render(<App />);
+
+    const initialHero = await screen.findByRole('region', { name: 'Current tide' });
+    expect(within(initialHero).getByText(/TIDE NOW · 09:00 UTC/)).toBeInTheDocument();
+
+    const waveSvg = screen.getByRole('img', { name: /wave height curve/i });
+    vi.spyOn(waveSvg, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      right: 560,
+      bottom: 84,
+      width: 560,
+      height: 84,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    // jsdom lacks PointerEvent, so attach pointer properties onto synthetic events.
+    function firePointer(
+      target: Element,
+      type: 'pointerDown' | 'pointerMove' | 'pointerUp',
+      pointerId: number,
+      clientX: number,
+    ) {
+      const event = createEvent[type](target, { bubbles: true, cancelable: true });
+      Object.defineProperties(event, {
+        pointerId: { value: pointerId },
+        pointerType: { value: 'touch' },
+        isPrimary: { value: true },
+        clientX: { value: clientX },
+      });
+      fireEvent(target, event);
+    }
+
+    // clientX=302 maps to minuteOfDay=780 (13:00), where cos=1.0 -> +1.00 m and wave=1.4 m.
+    firePointer(waveSvg, 'pointerDown', 1, 302);
+    firePointer(waveSvg, 'pointerMove', 1, 302);
+
+    const previewHero = screen.getByRole('region', { name: 'Tide preview' });
+    expect(within(previewHero).getByText(/AT 13:00 UTC/)).toBeInTheDocument();
+    expect(within(previewHero).getByText('+1.00 m')).toBeInTheDocument();
+    expect(within(previewHero).getByText('~ 1.4 m waves')).toBeInTheDocument();
+    expect(document.querySelector('.tide-curve-scrub-line')).toBeInTheDocument();
+    expect(document.querySelector('.wave-curve-scrub-line')).toBeInTheDocument();
+
+    firePointer(waveSvg, 'pointerUp', 1, 302);
+
+    const restoredHero = screen.getByRole('region', { name: 'Current tide' });
+    expect(within(restoredHero).getByText(/TIDE NOW · 09:00 UTC/)).toBeInTheDocument();
+    expect(document.querySelector('.tide-curve-scrub-line')).not.toBeInTheDocument();
+    expect(document.querySelector('.wave-curve-scrub-line')).not.toBeInTheDocument();
+
+    // Fast tap: pointerDown and pointerUp dispatched before React commits previewPoint state.
+    act(() => {
+      firePointer(waveSvg, 'pointerDown', 2, 302);
+      firePointer(waveSvg, 'pointerUp', 2, 302);
+    });
+
+    const heroAfterTap = screen.getByRole('region', { name: 'Current tide' });
+    expect(within(heroAfterTap).getByText(/TIDE NOW · 09:00 UTC/)).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Tide preview' })).not.toBeInTheDocument();
+    expect(document.querySelector('.tide-curve-scrub-line')).not.toBeInTheDocument();
+    expect(document.querySelector('.wave-curve-scrub-line')).not.toBeInTheDocument();
   });
 });

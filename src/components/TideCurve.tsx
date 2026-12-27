@@ -364,9 +364,7 @@ export function TideCurve({ forecast, unit, previewPoint, onPreviewChange }: Tid
       return;
     }
     releaseCapture(event);
-    if (previewPoint !== null) {
-      onPreviewChange(null);
-    }
+    onPreviewChange(null);
   }
 
   function handleLostPointerCapture(event: ReactPointerEvent<SVGSVGElement>) {
@@ -374,9 +372,7 @@ export function TideCurve({ forecast, unit, previewPoint, onPreviewChange }: Tid
       return;
     }
     activePointerIdRef.current = null;
-    if (previewPoint !== null) {
-      onPreviewChange(null);
-    }
+    onPreviewChange(null);
   }
 
   function handlePointerLeave() {

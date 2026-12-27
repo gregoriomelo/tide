@@ -142,7 +142,10 @@ function findNearestWaveMeters(samples: WaveSample[], targetMinute: number): num
       bestDistance = distance;
     }
   }
-  return nearest ? nearest.waveMeters : null;
+  if (!nearest || bestDistance > MAX_SEGMENT_GAP_MINUTES) {
+    return null;
+  }
+  return nearest.waveMeters;
 }
 
 export function WaveCurve({ forecast, unit, previewPoint, onPreviewChange }: WaveCurveProps) {
@@ -262,9 +265,7 @@ export function WaveCurve({ forecast, unit, previewPoint, onPreviewChange }: Wav
       return;
     }
     releaseCapture(event);
-    if (previewPoint !== null) {
-      onPreviewChange(null);
-    }
+    onPreviewChange(null);
   }
 
   function handleLostPointerCapture(event: ReactPointerEvent<SVGSVGElement>) {
@@ -272,9 +273,7 @@ export function WaveCurve({ forecast, unit, previewPoint, onPreviewChange }: Wav
       return;
     }
     activePointerIdRef.current = null;
-    if (previewPoint !== null) {
-      onPreviewChange(null);
-    }
+    onPreviewChange(null);
   }
 
   function handlePointerLeave() {

@@ -305,8 +305,13 @@ button:focus-visible {
   transition: background-color var(--duration-fast) var(--ease-out);
 }
 
-.day-switcher button:hover {
+.day-switcher button:hover:not(:disabled) {
   color: var(--ink);
+}
+
+.day-switcher button:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
 
 .day-switcher button:focus-visible {
