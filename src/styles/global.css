@@ -452,6 +452,11 @@ button:focus-visible {
   border-radius: var(--radius-xs);
 }
 
+.tide-curve-night {
+  fill: var(--night-tint);
+  pointer-events: none;
+}
+
 .tide-curve-baseline {
   stroke: var(--hairline);
   stroke-width: 1;
@@ -460,26 +465,28 @@ button:focus-visible {
 .tide-curve-path {
   fill: none;
   stroke: var(--accent);
-  stroke-width: 2;
+  stroke-width: 2.5;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
 
 .tide-curve-axis-label {
-  font-size: 11px;
+  font-size: 15px;
+  font-weight: 500;
   fill: var(--ink-muted);
   font-variant-numeric: tabular-nums;
 }
 
 .tide-curve-peak-height {
-  font-size: 11px;
-  font-weight: 500;
+  font-size: 18px;
+  font-weight: 600;
   fill: var(--ink);
   font-variant-numeric: tabular-nums;
 }
 
 .tide-curve-peak-time {
-  font-size: 10.5px;
+  font-size: 15.5px;
+  font-weight: 500;
   fill: var(--ink-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -501,7 +508,7 @@ button:focus-visible {
 }
 
 .tide-curve-now-label {
-  font-size: 10px;
+  font-size: 14px;
   font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -537,7 +544,7 @@ button:focus-visible {
 
 .wave-curve-label {
   margin: 0;
-  font-size: 10px;
+  font-size: 12px;
   line-height: 1.25;
   font-weight: 500;
   letter-spacing: var(--tracking-eyebrow);
@@ -546,10 +553,10 @@ button:focus-visible {
 }
 
 .wave-curve-range {
-  font-size: 12px;
+  font-size: 14px;
   line-height: 1.25;
-  font-weight: 400;
-  color: var(--ink-muted);
+  font-weight: 500;
+  color: var(--ink);
   white-space: nowrap;
 }
 
@@ -578,7 +585,7 @@ button:focus-visible {
 .wave-curve-stroke {
   fill: none;
   stroke: var(--ink-muted);
-  stroke-width: 1.5;
+  stroke-width: 2;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
@@ -607,6 +614,50 @@ button:focus-visible {
   fill: var(--bg);
   stroke: var(--accent);
   stroke-width: 1.75;
+}
+
+/* Sun & Moon Strip */
+.celestial-strip {
+  margin-top: var(--space-4);
+  padding-top: var(--space-5);
+  border-top: 1px solid var(--hairline);
+}
+
+.celestial-grid {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+
+.celestial-item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.celestial-label {
+  margin: 0;
+  font-size: var(--text-xs);
+  line-height: 1.25;
+  font-weight: 500;
+  letter-spacing: var(--tracking-eyebrow);
+  text-transform: uppercase;
+  color: var(--ink-muted);
+}
+
+.celestial-value {
+  margin: 0;
+  font-size: var(--text-base);
+  line-height: 1.35;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
+.celestial-value.is-empty {
+  color: var(--ink-muted);
 }
 
 /* Today's Timeline */

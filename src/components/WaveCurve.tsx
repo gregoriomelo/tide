@@ -20,11 +20,11 @@ export interface WaveCurveProps {
   onPreviewChange: (point: TidePoint | null) => void;
 }
 
-const SVG_HEIGHT = 84;
-const PLOT_TOP = 14;
-const PLOT_BOTTOM = 72;
+const SVG_HEIGHT = 92;
+const PLOT_TOP = 16;
+const PLOT_BOTTOM = 78;
 const PLOT_HEIGHT = PLOT_BOTTOM - PLOT_TOP;
-const BASELINE_Y = 78;
+const BASELINE_Y = 86;
 const HAIRLINE_TOP_Y = 8;
 const MIN_WAVE_SPAN_METERS = 0.4;
 
@@ -346,7 +346,7 @@ export function WaveCurve({ forecast, unit, previewPoint, onPreviewChange }: Wav
               className="wave-curve-point-dot"
               cx={segment.singlePoint.x}
               cy={segment.singlePoint.y}
-              r={2}
+              r={2.5}
               pointerEvents="none"
             />
           ) : null,
@@ -362,7 +362,7 @@ export function WaveCurve({ forecast, unit, previewPoint, onPreviewChange }: Wav
               y2={BASELINE_Y}
             />
             {nowY !== null ? (
-              <circle className="wave-curve-now-dot" cx={nowX} cy={nowY} r={2.5} />
+              <circle className="wave-curve-now-dot" cx={nowX} cy={nowY} r={4} />
             ) : null}
           </g>
         ) : null}
@@ -377,7 +377,7 @@ export function WaveCurve({ forecast, unit, previewPoint, onPreviewChange }: Wav
               y2={BASELINE_Y}
             />
             {previewY !== null ? (
-              <circle className="wave-curve-scrub-dot" cx={previewX} cy={previewY} r={3.5} />
+              <circle className="wave-curve-scrub-dot" cx={previewX} cy={previewY} r={4.5} />
             ) : null}
           </g>
         ) : null}

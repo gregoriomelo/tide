@@ -1,35 +1,43 @@
 import { useId, useRef } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import { formatHeight } from '../lib/tideMath';
-import type { ExtremeType, TideExtreme, TideForecast, TidePoint, Unit } from '../types/tide';
+import type {
+  ExtremeType,
+  NightInterval,
+  TideExtreme,
+  TideForecast,
+  TidePoint,
+  Unit,
+} from '../types/tide';
 
 export interface TideCurveProps {
   forecast: TideForecast;
   unit: Unit;
   previewPoint: TidePoint | null;
   onPreviewChange: (point: TidePoint | null) => void;
+  nightIntervals?: NightInterval[];
 }
 
 export const SVG_WIDTH = 560;
-const SVG_HEIGHT = 220;
+const SVG_HEIGHT = 272;
 export const PLOT_LEFT = 16;
 export const PLOT_RIGHT = 544;
 const PLOT_WIDTH = PLOT_RIGHT - PLOT_LEFT;
-const PLOT_TOP = 50;
-const PLOT_BOTTOM = 150;
+const PLOT_TOP = 76;
+const PLOT_BOTTOM = 178;
 const PLOT_HEIGHT = PLOT_BOTTOM - PLOT_TOP;
-const BASELINE_Y = 188;
-const AXIS_Y = 206;
-const HAIRLINE_TOP_Y = 16;
+const BASELINE_Y = 236;
+const AXIS_Y = 260;
+const HAIRLINE_TOP_Y = 26;
 export const MINUTES_PER_DAY = 1440;
 export const MAX_SEGMENT_GAP_MINUTES = 20;
 const MIN_HEIGHT_SPAN_METERS = 0.2;
-const LABEL_HALF_WIDTH = 30;
+const LABEL_HALF_WIDTH = 46;
 const LABEL_MIN_X = LABEL_HALF_WIDTH;
 const LABEL_MAX_X = SVG_WIDTH - LABEL_HALF_WIDTH;
-const LABEL_MIN_GAP = 64;
-const NOW_LABEL_MIN_X = 20;
-const NOW_LABEL_MAX_X = SVG_WIDTH - 20;
+const LABEL_MIN_GAP = 94;
+const NOW_LABEL_MIN_X = 28;
+const NOW_LABEL_MAX_X = SVG_WIDTH - 28;
 
 const AXIS_TICKS = [
   { minute: 0, label: '00:00', anchor: 'start' as const },
@@ -274,7 +282,13 @@ function buildAriaLabel(forecast: TideForecast, unit: Unit): string {
   return `${rangeText}. ${turns}.`;
 }
 
-export function TideCurve({ forecast, unit, previewPoint, onPreviewChange }: TideCurveProps) {
+export function TideCurve({
+  forecast,
+  unit,
+  previewPoint,
+  onPreviewChange,
+  nightIntervals = [],
+}: TideCurveProps) {
   const gradientId = useId();
   const svgRef = useRef<SVGSVGElement | null>(null);
   const activePointerIdRef = useRef<number | null>(null);
@@ -294,6 +308,25 @@ export function TideCurve({ forecast, unit, previewPoint, onPreviewChange }: Tid
   });
 
   const positionedLabels = positionExtremeLabels(forecast.extremes, yForHeight, unit);
+  const nightRects = nightIntervals
+    .map((interval, index) => {
+      const start = clamp(interval.startMinute, 0, MINUTES_PER_DAY);
+      const end = clamp(interval.endMinute, 0, MINUTES_PER_DAY);
+      if (end <= start) {
+        return null;
+      }
+      const x = xForMinute(start);
+      const width = xForMinute(end) - x;
+      if (width <= 0) {
+        return null;
+      }
+      return {
+        key: `${start}-${end}-${index}`,
+        x,
+        width,
+      };
+    })
+    .filter((rect): rect is { key: string; x: number; width: number } => rect !== null);
   const nowX = xForMinute(forecast.nowMinuteOfDay);
   const nowY = yForHeight(forecast.currentHeightMeters);
   const nowLabelX = clamp(nowX, NOW_LABEL_MIN_X, NOW_LABEL_MAX_X);
@@ -410,6 +443,19 @@ export function TideCurve({ forecast, unit, previewPoint, onPreviewChange }: Tid
             </linearGradient>
           </defs>
 
+          {nightRects.map((rect) => (
+            <rect
+              key={`night-${rect.key}`}
+              className="tide-curve-night"
+              x={rect.x}
+              y={HAIRLINE_TOP_Y}
+              width={rect.width}
+              height={BASELINE_Y - HAIRLINE_TOP_Y}
+              rx={2}
+              pointerEvents="none"
+            />
+          ))}
+
           <line
             className="tide-curve-baseline"
             x1={PLOT_LEFT}
@@ -453,23 +499,27 @@ export function TideCurve({ forecast, unit, previewPoint, onPreviewChange }: Tid
               <text
                 className="tide-curve-now-label"
                 x={nowLabelX}
-                y={10}
+                y={18}
                 textAnchor="middle"
               >
                 Now
               </text>
-              <circle className="tide-curve-now-dot" cx={nowX} cy={nowY} r={3.5} />
+              <circle className="tide-curve-now-dot" cx={nowX} cy={nowY} r={5} />
             </g>
           ) : null}
 
           {positionedLabels.map((item) => {
             const isHigh = item.type === 'High';
-            const heightY = isHigh ? item.y - 22 : item.y + 15;
-            const timeY = isHigh ? item.y - 9 : item.y + 27;
+            const heightY = isHigh
+              ? Math.max(HAIRLINE_TOP_Y + 18, item.y - 28)
+              : Math.min(BASELINE_Y - 24, item.y + 22);
+            const timeY = isHigh
+              ? Math.max(heightY + 18, item.y - 10)
+              : Math.min(BASELINE_Y - 6, Math.max(heightY + 18, item.y + 40));
 
             return (
               <g key={item.key} pointerEvents="none">
-                <circle className="tide-curve-peak-dot" cx={item.x} cy={item.y} r={2.5} />
+                <circle className="tide-curve-peak-dot" cx={item.x} cy={item.y} r={3.5} />
                 <text
                   className="tide-curve-peak-height"
                   x={item.labelX}
@@ -499,7 +549,7 @@ export function TideCurve({ forecast, unit, previewPoint, onPreviewChange }: Tid
                 x2={previewX}
                 y2={BASELINE_Y}
               />
-              <circle className="tide-curve-scrub-dot" cx={previewX} cy={previewY} r={4.5} />
+              <circle className="tide-curve-scrub-dot" cx={previewX} cy={previewY} r={5} />
             </g>
           ) : null}
 
