@@ -8,7 +8,9 @@ const J1970 = 2440588;
 const J2000 = 2451545;
 const OBLIQUITY_RAD = RAD * 23.4397;
 const SUN_HORIZON_RAD = -0.833 * RAD;
-const MOON_HORIZON_RAD = 0.133 * RAD;
+const EARTH_RADIUS_KM = 6378.14;
+const LUNAR_REFRACTION_RAD = 0.5667 * RAD;
+const LUNAR_SEMIDIAMETER_RATIO = 0.2725;
 const SCAN_STEP_MINUTES = 15;
 const BISECTION_ITERATIONS = 12;
 const DATE_KEY_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -71,12 +73,7 @@ function toDays(ms: number): number {
 }
 
 function siderealTime(days: number, lw: number): number {
-  return RAD * (280.16 + 360.9856235 * days) - lw;
-}
-
-function astroRefraction(altitudeRad: number): number {
-  const h = altitudeRad < 0 ? 0 : altitudeRad;
-  return 0.0002967 / Math.tan(h + 0.00312536 / (h + 0.08901179));
+  return RAD * (280.46061837 + 360.98564736629 * days) - lw;
 }
 
 function solarAltitudeOffset(ms: number, lw: number, phi: number): number {
@@ -87,7 +84,8 @@ function solarAltitudeOffset(ms: number, lw: number, phi: number): number {
     (1.9148 * Math.sin(meanAnomaly) +
       0.02 * Math.sin(2 * meanAnomaly) +
       0.0003 * Math.sin(3 * meanAnomaly));
-  const eclipticLongitude = meanAnomaly + center + RAD * 102.9372 + Math.PI;
+  // Tropical mean longitude referred to equinox of date (Meeus eq. 25.2) matches GMST.
+  const eclipticLongitude = RAD * (280.46646 + 0.98564736 * d) + center;
   const rightAscension = Math.atan2(
     Math.sin(eclipticLongitude) * Math.cos(OBLIQUITY_RAD),
     Math.cos(eclipticLongitude),
@@ -105,11 +103,70 @@ function solarAltitudeOffset(ms: number, lw: number, phi: number): number {
 
 function lunarAltitudeOffset(ms: number, lw: number, phi: number): number {
   const d = toDays(ms);
-  const meanLongitude = RAD * (218.316 + 13.176396 * d);
-  const meanAnomaly = RAD * (134.963 + 13.064993 * d);
-  const meanDistance = RAD * (93.272 + 13.22935 * d);
-  const eclipticLongitude = meanLongitude + RAD * 6.289 * Math.sin(meanAnomaly);
-  const eclipticLatitude = RAD * 5.128 * Math.sin(meanDistance);
+  const t = d / 36525;
+
+  // Fundamental lunar & solar arguments (Meeus, Astronomical Algorithms, Ch. 47).
+  const meanLongitude = RAD * (218.3164477 + 481267.88123421 * t);
+  const meanElongation = RAD * (297.8501921 + 445267.1114034 * t);
+  const sunMeanAnomaly = RAD * (357.5291092 + 35999.0502909 * t);
+  const moonMeanAnomaly = RAD * (134.9633964 + 477198.8675055 * t);
+  const argLatitude = RAD * (93.272095 + 483202.0175233 * t);
+
+  const twoD = 2 * meanElongation;
+  const twoM = 2 * moonMeanAnomaly;
+  const twoF = 2 * argLatitude;
+
+  const longitudePerturbationDeg =
+    6.288774 * Math.sin(moonMeanAnomaly) +
+    1.274027 * Math.sin(twoD - moonMeanAnomaly) +
+    0.658314 * Math.sin(twoD) +
+    0.213618 * Math.sin(twoM) -
+    0.185116 * Math.sin(sunMeanAnomaly) -
+    0.114332 * Math.sin(twoF) +
+    0.058793 * Math.sin(twoD - twoM) +
+    0.057066 * Math.sin(twoD - sunMeanAnomaly - moonMeanAnomaly) +
+    0.053322 * Math.sin(twoD + moonMeanAnomaly) +
+    0.045758 * Math.sin(twoD - sunMeanAnomaly) -
+    0.040923 * Math.sin(sunMeanAnomaly - moonMeanAnomaly) -
+    0.03472 * Math.sin(meanElongation) -
+    0.030383 * Math.sin(sunMeanAnomaly + moonMeanAnomaly) +
+    0.015327 * Math.sin(twoD - twoF) -
+    0.012528 * Math.sin(moonMeanAnomaly + twoF) +
+    0.01098 * Math.sin(moonMeanAnomaly - twoF) +
+    0.010675 * Math.sin(4 * meanElongation - moonMeanAnomaly) +
+    0.010034 * Math.sin(3 * moonMeanAnomaly) +
+    0.008548 * Math.sin(4 * meanElongation - twoM);
+
+  const latitudeDeg =
+    5.128122 * Math.sin(argLatitude) +
+    0.280602 * Math.sin(moonMeanAnomaly + argLatitude) +
+    0.277693 * Math.sin(moonMeanAnomaly - argLatitude) +
+    0.173237 * Math.sin(twoD - argLatitude) +
+    0.055413 * Math.sin(twoD - moonMeanAnomaly + argLatitude) +
+    0.046271 * Math.sin(twoD - moonMeanAnomaly - argLatitude) +
+    0.032573 * Math.sin(twoD + argLatitude) +
+    0.017198 * Math.sin(twoM + argLatitude) +
+    0.009267 * Math.sin(twoD + moonMeanAnomaly - argLatitude) +
+    0.008823 * Math.sin(twoM - argLatitude);
+
+  const distanceKm =
+    385000.56 -
+    20905.355 * Math.cos(moonMeanAnomaly) -
+    3699.111 * Math.cos(twoD - moonMeanAnomaly) -
+    2955.968 * Math.cos(twoD) -
+    569.925 * Math.cos(twoM) +
+    48.888 * Math.cos(sunMeanAnomaly) -
+    3.149 * Math.cos(twoF) +
+    246.158 * Math.cos(twoD - twoM) -
+    152.138 * Math.cos(twoD - sunMeanAnomaly - moonMeanAnomaly) -
+    170.733 * Math.cos(twoD + moonMeanAnomaly) -
+    204.586 * Math.cos(twoD - sunMeanAnomaly) -
+    129.62 * Math.cos(sunMeanAnomaly - moonMeanAnomaly) +
+    108.743 * Math.cos(meanElongation) +
+    104.755 * Math.cos(sunMeanAnomaly + moonMeanAnomaly);
+
+  const eclipticLongitude = meanLongitude + RAD * longitudePerturbationDeg;
+  const eclipticLatitude = RAD * latitudeDeg;
   const rightAscension = Math.atan2(
     Math.sin(eclipticLongitude) * Math.cos(OBLIQUITY_RAD) -
       Math.tan(eclipticLatitude) * Math.sin(OBLIQUITY_RAD),
@@ -128,8 +185,12 @@ function lunarAltitudeOffset(ms: number, lw: number, phi: number): number {
         Math.cos(phi) * Math.cos(declination) * Math.cos(hourAngle),
     ),
   );
-  const apparentAltitude = geometricAltitude + astroRefraction(geometricAltitude);
-  return apparentAltitude - MOON_HORIZON_RAD;
+
+  // Compare geometric altitude directly against h0 = parallax - refraction - semidiameter.
+  const horizontalParallax = Math.asin(clampUnit(EARTH_RADIUS_KM / distanceKm));
+  const semidiameter = LUNAR_SEMIDIAMETER_RATIO * horizontalParallax;
+  const moonHorizonRad = horizontalParallax - LUNAR_REFRACTION_RAD - semidiameter;
+  return geometricAltitude - moonHorizonRad;
 }
 
 function refineCrossingMinute(
