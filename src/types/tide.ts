@@ -73,3 +73,18 @@ export interface TideForecast {
   minWaveMeters: number | null;
   maxWaveMeters: number | null;
 }
+
+export interface NightInterval {
+  startMinute: number;
+  endMinute: number;
+}
+
+export interface CelestialTimes {
+  sunriseMinute: number | null;
+  sunriseLabel: string | null;
+  sunsetMinute: number | null;
+  sunsetLabel: string | null;
+  moonriseMinute: number | null;
+  moonriseLabel: string | null;
+  nightIntervals: NightInterval[];
+}
