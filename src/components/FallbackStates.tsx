@@ -21,11 +21,22 @@ export function LoadingSkeleton() {
         <div className="skeleton skeleton-summary" />
       </div>
       <div className="skeleton skeleton-curve" aria-hidden="true" />
-      <div className="skeleton-timeline" aria-hidden="true">
-        <div className="skeleton skeleton-row" />
-        <div className="skeleton skeleton-row" />
-        <div className="skeleton skeleton-row" />
-        <div className="skeleton skeleton-row" />
+      <div className="skeleton-wave" aria-hidden="true">
+        <div className="skeleton skeleton-wave-band" />
+      </div>
+      <div className="skeleton-celestial" aria-hidden="true">
+        <div className="skeleton-celestial-item">
+          <div className="skeleton skeleton-celestial-label" />
+          <div className="skeleton skeleton-celestial-value" />
+        </div>
+        <div className="skeleton-celestial-item">
+          <div className="skeleton skeleton-celestial-label" />
+          <div className="skeleton skeleton-celestial-value" />
+        </div>
+        <div className="skeleton-celestial-item">
+          <div className="skeleton skeleton-celestial-label" />
+          <div className="skeleton skeleton-celestial-value" />
+        </div>
       </div>
     </div>
   );

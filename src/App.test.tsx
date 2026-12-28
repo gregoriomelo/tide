@@ -128,7 +128,7 @@ describe('App', () => {
     vi.useRealTimers();
   });
 
-  it('loads current location on mount and renders hero, curve, timeline, waves, and footnote', async () => {
+  it('loads current location on mount and renders hero, curve with night shading, waves, celestial strip, and footnote', async () => {
     mockGetCurrentPosition.mockResolvedValue({ latitude: -22.9068, longitude: -43.1729 });
     mockReverseGeocode.mockResolvedValue('Rio de Janeiro, BR');
     mockFetchMarineData.mockResolvedValue(createMarineResponse({ amplitude: 1.0, waveHeight: 0.8 }));
@@ -157,10 +157,30 @@ describe('App', () => {
     expect(within(hero).getByText('Rising')).toBeInTheDocument();
     expect(within(hero).getByText(/TIDE NOW · 09:00 UTC/)).toBeInTheDocument();
 
-    expect(screen.getByRole('img', { name: /24-hour tide curve/i })).toBeInTheDocument();
+    const tideSvg = screen.getByRole('img', { name: /24-hour tide curve/i });
+    expect(within(tideSvg).getAllByText('+1.00 m')).toHaveLength(2);
+    expect(within(tideSvg).getAllByText('\u22121.00 m')).toHaveLength(2);
+    expect(within(tideSvg).getByText('01:00')).toBeInTheDocument();
+    expect(within(tideSvg).getByText('07:00')).toBeInTheDocument();
+    expect(within(tideSvg).getByText('13:00')).toBeInTheDocument();
+    expect(within(tideSvg).getByText('19:00')).toBeInTheDocument();
+    expect(tideSvg.querySelectorAll('.tide-curve-night')).toHaveLength(2);
 
-    const timeline = screen.getByRole('region', { name: "Today's tide turns" });
-    expect(within(timeline).getAllByText('~ 0.8 m waves').length).toBeGreaterThan(0);
+    const waveSection = screen.getByRole('region', { name: "Today's wave height" });
+    expect(within(waveSection).getByText('WAVES')).toBeInTheDocument();
+    expect(within(waveSection).getByText('0.8 m')).toBeInTheDocument();
+
+    expect(screen.queryByRole('region', { name: /tide turns/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('list')).not.toBeInTheDocument();
+
+    const celestial = screen.getByRole('region', { name: "Today's sun and moon times" });
+    expect(within(celestial).getByText('Sunrise')).toBeInTheDocument();
+    expect(within(celestial).getByText('08:07')).toBeInTheDocument();
+    expect(within(celestial).getByText('Sunset')).toBeInTheDocument();
+    expect(within(celestial).getByText('21:39')).toBeInTheDocument();
+    expect(within(celestial).getByText('Moonrise')).toBeInTheDocument();
+    expect(within(celestial).getByText('\u2014')).toBeInTheDocument();
+    expect(within(celestial).getByText('No moonrise')).toBeInTheDocument();
 
     expect(
       screen.getByText('Mean sea level · Open-Meteo Marine · Not for navigation'),
@@ -300,9 +320,11 @@ describe('App', () => {
       await screen.findByText('No coastal tide data for Madrid, ES — try a coastal city nearby.'),
     ).toBeInTheDocument();
 
-    const cityInput = screen.getByRole('combobox', { name: 'Enter a coastal city' });
+    const cityInput = await screen.findByRole('combobox', { name: 'Enter a coastal city' });
     expect(cityInput).toBeEnabled();
-    expect(cityInput).toHaveValue('Madrid, ES');
+    await waitFor(() => {
+      expect(cityInput).toHaveValue('Madrid, ES');
+    });
 
     mockSearchCities.mockResolvedValue([
       {
@@ -331,8 +353,11 @@ describe('App', () => {
 
     render(<App />);
 
-    const timeline = await screen.findByRole('region', { name: "Today's tide turns" });
-    expect(within(timeline).getAllByRole('listitem').length).toBeGreaterThan(0);
+    await screen.findByRole('region', { name: 'Current tide' });
+    expect(screen.getByRole('region', { name: "Today's sun and moon times" })).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: /tide turns/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('list')).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: /wave height/i })).not.toBeInTheDocument();
 
     const text = document.body.textContent ?? '';
     expect(text).not.toMatch(/waves/i);
@@ -350,14 +375,21 @@ describe('App', () => {
 
     const hero = await screen.findByRole('region', { name: 'Current tide' });
     expect(within(hero).getByText('\u22120.50 m')).toBeInTheDocument();
-    const timeline = screen.getByRole('region', { name: "Today's tide turns" });
-    expect(within(timeline).getAllByText('~ 0.8 m waves').length).toBeGreaterThan(0);
+    const tideSvg = screen.getByRole('img', { name: /24-hour tide curve/i });
+    expect(within(tideSvg).getAllByText('+1.00 m')).toHaveLength(2);
+    expect(within(tideSvg).getAllByText('\u22121.00 m')).toHaveLength(2);
+    const waveSection = screen.getByRole('region', { name: "Today's wave height" });
+    expect(within(waveSection).getByText('WAVES')).toBeInTheDocument();
+    expect(within(waveSection).getByText('0.8 m')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'ft' }));
 
     expect(window.localStorage.getItem('tide.unit')).toBe('ft');
     expect(within(hero).getByText('\u22121.6 ft')).toBeInTheDocument();
-    expect(within(timeline).getAllByText('~ 2.6 ft waves').length).toBeGreaterThan(0);
+    expect(within(tideSvg).getAllByText('+3.3 ft')).toHaveLength(2);
+    expect(within(tideSvg).getAllByText('\u22123.3 ft')).toHaveLength(2);
+    expect(within(tideSvg).queryByText('+1.00 m')).not.toBeInTheDocument();
+    expect(within(waveSection).getByText('2.6 ft')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'ft' })).toHaveAttribute('aria-pressed', 'true');
   });
 
@@ -514,7 +546,15 @@ describe('App', () => {
     expect(tomorrowButton).toHaveAttribute('aria-pressed', 'false');
     expect(document.querySelector('.tide-curve-now-line')).toBeInTheDocument();
     expect(document.querySelector('.wave-curve-now-line')).toBeInTheDocument();
+    expect(document.querySelectorAll('.tide-curve-night')).toHaveLength(2);
     expect(screen.getByText('Now')).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: /tide turns/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('list')).not.toBeInTheDocument();
+
+    const todayCelestial = screen.getByRole('region', { name: "Today's sun and moon times" });
+    expect(within(todayCelestial).getByText('08:07')).toBeInTheDocument();
+    expect(within(todayCelestial).getByText('21:39')).toBeInTheDocument();
+    expect(within(todayCelestial).getByText('No moonrise')).toBeInTheDocument();
 
     await user.click(tomorrowButton);
 
@@ -525,10 +565,19 @@ describe('App', () => {
     expect(within(tomorrowHero).getByText(/TOMORROW/)).toBeInTheDocument();
     expect(document.querySelector('.tide-curve-now-line')).not.toBeInTheDocument();
     expect(document.querySelector('.wave-curve-now-line')).not.toBeInTheDocument();
+    expect(document.querySelectorAll('.tide-curve-night')).toHaveLength(2);
     expect(screen.queryByText('Now')).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: /tide turns/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('list')).not.toBeInTheDocument();
 
-    const tomorrowTimeline = screen.getByRole('region', { name: "Tomorrow's tide turns" });
-    expect(within(tomorrowTimeline).getByRole('heading', { name: 'TOMORROW' })).toBeInTheDocument();
+    const tomorrowCelestial = screen.getByRole('region', { name: "Tomorrow's sun and moon times" });
+    expect(within(tomorrowCelestial).getByText('Sunrise')).toBeInTheDocument();
+    expect(within(tomorrowCelestial).getByText('08:08')).toBeInTheDocument();
+    expect(within(tomorrowCelestial).getByText('Sunset')).toBeInTheDocument();
+    expect(within(tomorrowCelestial).getByText('21:40')).toBeInTheDocument();
+    expect(within(tomorrowCelestial).getByText('Moonrise')).toBeInTheDocument();
+    expect(within(tomorrowCelestial).getByText('00:17')).toBeInTheDocument();
+    expect(within(tomorrowCelestial).queryByText('No moonrise')).not.toBeInTheDocument();
 
     await user.click(todayButton);
 
@@ -538,11 +587,12 @@ describe('App', () => {
     expect(document.querySelector('.tide-curve-now-line')).toBeInTheDocument();
     expect(document.querySelector('.wave-curve-now-line')).toBeInTheDocument();
     expect(screen.getByText('Now')).toBeInTheDocument();
-    const todayTimeline = screen.getByRole('region', { name: "Today's tide turns" });
-    expect(within(todayTimeline).getByRole('heading', { name: 'TODAY' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: "Today's sun and moon times" })).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: /tide turns/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('list')).not.toBeInTheDocument();
   });
 
-  it('switches to Tomorrow on left swipe and back to Today on right swipe on main content', async () => {
+  it('switches to Tomorrow on left swipe and back to Today on right swipe on hero and celestial strip', async () => {
     mockGetCurrentPosition.mockResolvedValue({ latitude: -22.9068, longitude: -43.1729 });
     mockReverseGeocode.mockResolvedValue('Rio de Janeiro, BR');
     mockFetchMarineData.mockResolvedValue(createMarineResponse({ amplitude: 1.0, waveHeight: 0.8 }));
@@ -550,20 +600,36 @@ describe('App', () => {
     render(<App />);
 
     const hero = await screen.findByRole('region', { name: 'Current tide' });
+    const switcher = screen.getByRole('group', { name: 'Forecast day' });
 
     fireEvent.touchStart(hero, { touches: [{ clientX: 240, clientY: 120 }] });
     fireEvent.touchEnd(hero, { changedTouches: [{ clientX: 120, clientY: 126 }] });
 
     expect(screen.getByRole('region', { name: "Tomorrow's tide" })).toBeInTheDocument();
-    const switcher = screen.getByRole('group', { name: 'Forecast day' });
     expect(within(switcher).getByRole('button', { name: 'Tomorrow' })).toHaveAttribute(
       'aria-pressed',
       'true',
     );
 
-    const timeline = screen.getByRole('region', { name: "Tomorrow's tide turns" });
-    fireEvent.touchStart(timeline, { touches: [{ clientX: 100, clientY: 180 }] });
-    fireEvent.touchEnd(timeline, { changedTouches: [{ clientX: 220, clientY: 175 }] });
+    const tomorrowCelestial = screen.getByRole('region', { name: "Tomorrow's sun and moon times" });
+    fireEvent.touchStart(tomorrowCelestial, { touches: [{ clientX: 100, clientY: 180 }] });
+    fireEvent.touchEnd(tomorrowCelestial, { changedTouches: [{ clientX: 220, clientY: 175 }] });
+
+    expect(screen.getByRole('region', { name: 'Current tide' })).toBeInTheDocument();
+    expect(within(switcher).getByRole('button', { name: 'Today' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+
+    const todayCelestial = screen.getByRole('region', { name: "Today's sun and moon times" });
+    fireEvent.touchStart(todayCelestial, { touches: [{ clientX: 240, clientY: 180 }] });
+    fireEvent.touchEnd(todayCelestial, { changedTouches: [{ clientX: 110, clientY: 184 }] });
+
+    expect(screen.getByRole('region', { name: "Tomorrow's tide" })).toBeInTheDocument();
+
+    const tomorrowHero = screen.getByRole('region', { name: "Tomorrow's tide" });
+    fireEvent.touchStart(tomorrowHero, { touches: [{ clientX: 100, clientY: 120 }] });
+    fireEvent.touchEnd(tomorrowHero, { changedTouches: [{ clientX: 230, clientY: 118 }] });
 
     expect(screen.getByRole('region', { name: 'Current tide' })).toBeInTheDocument();
     expect(within(switcher).getByRole('button', { name: 'Today' })).toHaveAttribute(
@@ -694,8 +760,9 @@ describe('App', () => {
       'aria-pressed',
       'false',
     );
-    const timeline = screen.getByRole('region', { name: "Today's tide turns" });
-    expect(within(timeline).getByRole('heading', { name: 'TODAY' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: "Today's sun and moon times" })).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: /tide turns/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('list')).not.toBeInTheDocument();
   });
 
   it('synchronizes scrubbing across TideHero, TideCurve, and WaveCurve and clears preview on fast tap', async () => {

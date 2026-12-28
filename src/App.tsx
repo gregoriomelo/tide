@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { TouchEvent as ReactTouchEvent } from 'react';
+import { CelestialStrip } from './components/CelestialStrip';
 import {
   ErrorNotice,
   InlandNotice,
@@ -10,7 +11,6 @@ import {
 import { LocationBar } from './components/LocationBar';
 import { TideCurve } from './components/TideCurve';
 import { TideHero } from './components/TideHero';
-import { TideTimeline } from './components/TideTimeline';
 import { WaveCurve } from './components/WaveCurve';
 import {
   fetchMarineData,
@@ -18,6 +18,7 @@ import {
   getCurrentPosition,
   reverseGeocode,
 } from './lib/api';
+import { computeCelestialTimes } from './lib/celestial';
 import { buildTideForecast } from './lib/tideMath';
 import type {
   DayOffset,
@@ -260,6 +261,18 @@ export function App() {
   const hasTomorrow = tomorrowForecast !== null;
   const effectiveDay: DayOffset = selectedDay === 1 && tomorrowForecast ? 1 : 0;
   const forecast = effectiveDay === 1 ? tomorrowForecast : todayForecast;
+  const celestial = useMemo(
+    () =>
+      forecast && marineResponse && location
+        ? computeCelestialTimes(
+            location.latitude,
+            location.longitude,
+            forecast.dateKey,
+            marineResponse.utc_offset_seconds,
+          )
+        : null,
+    [forecast, location, marineResponse],
+  );
   const effectivePreviewPoint = selectedDay === 1 && !hasTomorrow ? null : previewPoint;
 
   useEffect(() => {
@@ -438,6 +451,7 @@ export function App() {
               unit={unit}
               previewPoint={effectivePreviewPoint}
               onPreviewChange={setPreviewPoint}
+              nightIntervals={celestial?.nightIntervals}
             />
             <WaveCurve
               forecast={forecast}
@@ -445,7 +459,7 @@ export function App() {
               previewPoint={effectivePreviewPoint}
               onPreviewChange={setPreviewPoint}
             />
-            <TideTimeline forecast={forecast} unit={unit} />
+            {celestial ? <CelestialStrip celestial={celestial} dayOffset={effectiveDay} /> : null}
           </>
         ) : null}
 

@@ -660,111 +660,6 @@ button:focus-visible {
   color: var(--ink-muted);
 }
 
-/* Today's Timeline */
-.tide-timeline-section {
-  margin-top: var(--space-6);
-  padding-top: var(--space-6);
-  border-top: 1px solid var(--hairline);
-}
-
-.tide-timeline-header {
-  margin-bottom: var(--space-3);
-}
-
-.tide-timeline-list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.tide-timeline-row {
-  display: grid;
-  grid-template-columns: 60px 1fr auto;
-  align-items: baseline;
-  column-gap: var(--space-4);
-  padding: var(--space-3) 0;
-  border-bottom: 1px solid var(--hairline);
-  transition: opacity var(--duration-fast) var(--ease-out);
-}
-
-.tide-timeline-row:last-child {
-  border-bottom: 0;
-}
-
-.tide-timeline-row.is-past .tide-timeline-time,
-.tide-timeline-row.is-past .tide-timeline-type,
-.tide-timeline-row.is-past .tide-timeline-height {
-  color: var(--ink-muted);
-}
-
-.tide-timeline-time {
-  font-size: var(--text-base);
-  line-height: 1.4;
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-  color: var(--ink);
-}
-
-.tide-timeline-type-wrap {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-}
-
-.tide-timeline-type {
-  font-size: var(--text-base);
-  line-height: 1.4;
-  font-weight: 400;
-  color: var(--ink);
-}
-
-.tide-timeline-row.is-next .tide-timeline-type {
-  font-weight: 600;
-}
-
-.tide-timeline-next-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: var(--radius-pill);
-  background-color: var(--accent);
-  flex-shrink: 0;
-}
-
-.tide-timeline-next-tag {
-  font-size: var(--text-xs);
-  line-height: 1;
-  font-weight: 500;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--accent);
-}
-
-.tide-timeline-height {
-  font-size: var(--text-base);
-  line-height: 1.4;
-  font-weight: 400;
-  font-variant-numeric: tabular-nums;
-  color: var(--ink);
-  text-align: right;
-  white-space: nowrap;
-}
-
-.tide-timeline-wave {
-  grid-column: 2 / -1;
-  margin-top: 2px;
-  font-size: var(--text-xs);
-  line-height: 1.35;
-  color: var(--ink-muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.tide-timeline-empty {
-  margin: 0;
-  padding: var(--space-4) 0;
-  font-size: var(--text-sm);
-  color: var(--ink-muted);
-}
 
 /* Fallback States */
 .fallback-state {
@@ -883,18 +778,40 @@ button:focus-visible {
   border-radius: var(--radius-sm);
 }
 
-.skeleton-timeline {
-  margin-top: var(--space-6);
-  padding-top: var(--space-6);
-  border-top: 1px solid var(--hairline);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
+.skeleton-wave {
+  padding: var(--space-3) 0 var(--space-2);
+  margin-top: var(--space-1);
 }
 
-.skeleton-row {
+.skeleton-wave-band {
   width: 100%;
-  height: 36px;
+  height: 76px;
+  border-radius: var(--radius-sm);
+}
+
+.skeleton-celestial {
+  margin-top: var(--space-4);
+  padding-top: var(--space-5);
+  border-top: 1px solid var(--hairline);
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+
+.skeleton-celestial-item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.skeleton-celestial-label {
+  width: 60px;
+  height: 11px;
+}
+
+.skeleton-celestial-value {
+  width: 52px;
+  height: 20px;
 }
 
 @keyframes skeleton-shimmer {
@@ -928,7 +845,6 @@ button:focus-visible {
   .day-switcher button,
   .day-switcher button::after,
   .tide-hero-eyebrow,
-  .tide-timeline-row,
   .fallback-link,
   .fallback-button {
     transition: none;
