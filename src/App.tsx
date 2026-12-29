@@ -451,7 +451,7 @@ export function App() {
               unit={unit}
               previewPoint={effectivePreviewPoint}
               onPreviewChange={setPreviewPoint}
-              nightIntervals={celestial?.nightIntervals}
+              celestial={celestial}
             />
             <WaveCurve
               forecast={forecast}

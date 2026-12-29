@@ -165,6 +165,9 @@ describe('App', () => {
     expect(within(tideSvg).getByText('13:00')).toBeInTheDocument();
     expect(within(tideSvg).getByText('19:00')).toBeInTheDocument();
     expect(tideSvg.querySelectorAll('.tide-curve-night')).toHaveLength(2);
+    expect(tideSvg.querySelector('[data-celestial-marker="sunrise"]')).toBeInTheDocument();
+    expect(tideSvg.querySelector('[data-celestial-marker="sunset"]')).toBeInTheDocument();
+    expect(tideSvg.querySelector('[data-celestial-marker="moonrise"]')).not.toBeInTheDocument();
 
     const waveSection = screen.getByRole('region', { name: "Today's wave height" });
     expect(within(waveSection).getByText('WAVES')).toBeInTheDocument();
@@ -546,7 +549,11 @@ describe('App', () => {
     expect(tomorrowButton).toHaveAttribute('aria-pressed', 'false');
     expect(document.querySelector('.tide-curve-now-line')).toBeInTheDocument();
     expect(document.querySelector('.wave-curve-now-line')).toBeInTheDocument();
-    expect(document.querySelectorAll('.tide-curve-night')).toHaveLength(2);
+    const todayTideSvg = screen.getByRole('img', { name: /24-hour tide curve/i });
+    expect(todayTideSvg.querySelectorAll('.tide-curve-night')).toHaveLength(2);
+    expect(todayTideSvg.querySelector('[data-celestial-marker="sunrise"]')).toBeInTheDocument();
+    expect(todayTideSvg.querySelector('[data-celestial-marker="sunset"]')).toBeInTheDocument();
+    expect(todayTideSvg.querySelector('[data-celestial-marker="moonrise"]')).not.toBeInTheDocument();
     expect(screen.getByText('Now')).toBeInTheDocument();
     expect(screen.queryByRole('region', { name: /tide turns/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('list')).not.toBeInTheDocument();
@@ -565,7 +572,11 @@ describe('App', () => {
     expect(within(tomorrowHero).getByText(/TOMORROW/)).toBeInTheDocument();
     expect(document.querySelector('.tide-curve-now-line')).not.toBeInTheDocument();
     expect(document.querySelector('.wave-curve-now-line')).not.toBeInTheDocument();
-    expect(document.querySelectorAll('.tide-curve-night')).toHaveLength(2);
+    const tomorrowTideSvg = screen.getByRole('img', { name: /24-hour tide curve/i });
+    expect(tomorrowTideSvg.querySelectorAll('.tide-curve-night')).toHaveLength(2);
+    expect(tomorrowTideSvg.querySelector('[data-celestial-marker="sunrise"]')).toBeInTheDocument();
+    expect(tomorrowTideSvg.querySelector('[data-celestial-marker="sunset"]')).toBeInTheDocument();
+    expect(tomorrowTideSvg.querySelector('[data-celestial-marker="moonrise"]')).toBeInTheDocument();
     expect(screen.queryByText('Now')).not.toBeInTheDocument();
     expect(screen.queryByRole('region', { name: /tide turns/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('list')).not.toBeInTheDocument();

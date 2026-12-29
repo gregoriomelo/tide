@@ -2,24 +2,25 @@ import { useId, useRef } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import { formatHeight } from '../lib/tideMath';
 import type {
+  CelestialTimes,
   ExtremeType,
-  NightInterval,
   TideExtreme,
   TideForecast,
   TidePoint,
   Unit,
 } from '../types/tide';
+import { CelestialGlyph, type CelestialSymbolKind } from './CelestialIcons';
 
 export interface TideCurveProps {
   forecast: TideForecast;
   unit: Unit;
   previewPoint: TidePoint | null;
   onPreviewChange: (point: TidePoint | null) => void;
-  nightIntervals?: NightInterval[];
+  celestial?: CelestialTimes | null;
 }
 
 export const SVG_WIDTH = 560;
-const SVG_HEIGHT = 272;
+const SVG_HEIGHT = 292;
 export const PLOT_LEFT = 16;
 export const PLOT_RIGHT = 544;
 const PLOT_WIDTH = PLOT_RIGHT - PLOT_LEFT;
@@ -27,7 +28,11 @@ const PLOT_TOP = 76;
 const PLOT_BOTTOM = 178;
 const PLOT_HEIGHT = PLOT_BOTTOM - PLOT_TOP;
 const BASELINE_Y = 236;
-const AXIS_Y = 260;
+const CELESTIAL_ICON_Y = 251;
+const CELESTIAL_MIN_GAP = 22;
+const CELESTIAL_MIN_X = PLOT_LEFT + 10;
+const CELESTIAL_MAX_X = PLOT_RIGHT - 10;
+const AXIS_Y = 280;
 const HAIRLINE_TOP_Y = 26;
 export const MINUTES_PER_DAY = 1440;
 export const MAX_SEGMENT_GAP_MINUTES = 20;
@@ -60,6 +65,77 @@ interface PositionedExtremeLabel {
   heightText: string;
   timeLabel: string;
   type: ExtremeType;
+}
+
+interface PositionedCelestialMarker {
+  kind: CelestialSymbolKind;
+  label: string;
+  timeLabel: string;
+  tickX: number;
+  iconX: number;
+}
+
+function positionCelestialMarkers(celestial: CelestialTimes | null | undefined): PositionedCelestialMarker[] {
+  if (!celestial) {
+    return [];
+  }
+
+  const raw: PositionedCelestialMarker[] = [];
+  if (celestial.sunriseMinute !== null && celestial.sunriseLabel !== null) {
+    const tickX = xForMinute(celestial.sunriseMinute);
+    raw.push({
+      kind: 'sunrise',
+      label: 'Sunrise',
+      timeLabel: celestial.sunriseLabel,
+      tickX,
+      iconX: clamp(tickX, CELESTIAL_MIN_X, CELESTIAL_MAX_X),
+    });
+  }
+  if (celestial.sunsetMinute !== null && celestial.sunsetLabel !== null) {
+    const tickX = xForMinute(celestial.sunsetMinute);
+    raw.push({
+      kind: 'sunset',
+      label: 'Sunset',
+      timeLabel: celestial.sunsetLabel,
+      tickX,
+      iconX: clamp(tickX, CELESTIAL_MIN_X, CELESTIAL_MAX_X),
+    });
+  }
+  if (celestial.moonriseMinute !== null && celestial.moonriseLabel !== null) {
+    const tickX = xForMinute(celestial.moonriseMinute);
+    raw.push({
+      kind: 'moonrise',
+      label: 'Moonrise',
+      timeLabel: celestial.moonriseLabel,
+      tickX,
+      iconX: clamp(tickX, CELESTIAL_MIN_X, CELESTIAL_MAX_X),
+    });
+  }
+
+  raw.sort((a, b) => a.tickX - b.tickX);
+
+  for (let i = 1; i < raw.length; i++) {
+    const prev = raw[i - 1];
+    const curr = raw[i];
+    if (prev && curr && curr.iconX - prev.iconX < CELESTIAL_MIN_GAP) {
+      curr.iconX = prev.iconX + CELESTIAL_MIN_GAP;
+    }
+  }
+  for (let i = raw.length - 1; i >= 0; i--) {
+    const curr = raw[i];
+    if (!curr) continue;
+    if (i === raw.length - 1) {
+      curr.iconX = Math.min(curr.iconX, CELESTIAL_MAX_X);
+    } else {
+      const next = raw[i + 1];
+      if (next && next.iconX - curr.iconX < CELESTIAL_MIN_GAP) {
+        curr.iconX = next.iconX - CELESTIAL_MIN_GAP;
+      }
+    }
+    curr.iconX = clamp(curr.iconX, CELESTIAL_MIN_X, CELESTIAL_MAX_X);
+  }
+
+  return raw;
 }
 
 export function clamp(value: number, min: number, max: number): number {
@@ -287,7 +363,7 @@ export function TideCurve({
   unit,
   previewPoint,
   onPreviewChange,
-  nightIntervals = [],
+  celestial = null,
 }: TideCurveProps) {
   const gradientId = useId();
   const svgRef = useRef<SVGSVGElement | null>(null);
@@ -308,8 +384,13 @@ export function TideCurve({
   });
 
   const positionedLabels = positionExtremeLabels(forecast.extremes, yForHeight, unit);
+  const nightIntervals = celestial?.nightIntervals ?? [];
+  const celestialMarkers = positionCelestialMarkers(celestial);
   const nightRects = nightIntervals
     .map((interval, index) => {
+      if (!Number.isFinite(interval.startMinute) || !Number.isFinite(interval.endMinute)) {
+        return null;
+      }
       const start = clamp(interval.startMinute, 0, MINUTES_PER_DAY);
       const end = clamp(interval.endMinute, 0, MINUTES_PER_DAY);
       if (end <= start) {
@@ -550,6 +631,29 @@ export function TideCurve({
                 y2={BASELINE_Y}
               />
               <circle className="tide-curve-scrub-dot" cx={previewX} cy={previewY} r={5} />
+            </g>
+          ) : null}
+
+          {celestialMarkers.length > 0 ? (
+            <g pointerEvents="none">
+              {celestialMarkers.map((marker) => (
+                <g key={marker.kind} data-celestial-marker={marker.kind}>
+                  <title>{`${marker.label} ${marker.timeLabel}`}</title>
+                  <line
+                    className="tide-curve-celestial-tick"
+                    x1={marker.tickX}
+                    y1={BASELINE_Y - 3}
+                    x2={marker.tickX}
+                    y2={BASELINE_Y + 3}
+                  />
+                  <g
+                    className="tide-curve-celestial-marker"
+                    transform={`translate(${formatCoord(marker.iconX)}, ${CELESTIAL_ICON_Y})`}
+                  >
+                    <CelestialGlyph kind={marker.kind} />
+                  </g>
+                </g>
+              ))}
             </g>
           ) : null}
 

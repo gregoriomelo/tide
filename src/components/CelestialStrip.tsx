@@ -1,4 +1,5 @@
 import type { CelestialTimes, DayOffset } from '../types/tide';
+import { CelestialIcon, type CelestialSymbolKind } from './CelestialIcons';
 
 export interface CelestialStripProps {
   celestial: CelestialTimes;
@@ -6,6 +7,7 @@ export interface CelestialStripProps {
 }
 
 interface CelestialItem {
+  kind: CelestialSymbolKind;
   label: string;
   value: string | null;
   emptyLabel: string;
@@ -13,9 +15,9 @@ interface CelestialItem {
 
 export function CelestialStrip({ celestial, dayOffset }: CelestialStripProps) {
   const items: CelestialItem[] = [
-    { label: 'Sunrise', value: celestial.sunriseLabel, emptyLabel: 'No sunrise' },
-    { label: 'Sunset', value: celestial.sunsetLabel, emptyLabel: 'No sunset' },
-    { label: 'Moonrise', value: celestial.moonriseLabel, emptyLabel: 'No moonrise' },
+    { kind: 'sunrise', label: 'Sunrise', value: celestial.sunriseLabel, emptyLabel: 'No sunrise' },
+    { kind: 'sunset', label: 'Sunset', value: celestial.sunsetLabel, emptyLabel: 'No sunset' },
+    { kind: 'moonrise', label: 'Moonrise', value: celestial.moonriseLabel, emptyLabel: 'No moonrise' },
   ];
 
   return (
@@ -28,7 +30,10 @@ export function CelestialStrip({ celestial, dayOffset }: CelestialStripProps) {
           const isEmpty = item.value === null;
           return (
             <div key={item.label} className="celestial-item">
-              <dt className="celestial-label">{item.label}</dt>
+              <dt className="celestial-label">
+                <CelestialIcon kind={item.kind} className="celestial-icon" />
+                <span>{item.label}</span>
+              </dt>
               <dd className={isEmpty ? 'celestial-value is-empty' : 'celestial-value'}>
                 {isEmpty ? (
                   <>
