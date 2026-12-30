@@ -37,6 +37,64 @@ export interface MarineApiResponse {
   };
 }
 
+export interface WaveApiResponse {
+  utc_offset_seconds: number;
+  hourly: {
+    time: string[];
+    wave_height: (number | null)[];
+  };
+}
+
+export type StationIndexEntry = [
+  lat: number,
+  lon: number,
+  name: string,
+  cell: string,
+  pos: number,
+];
+
+export interface StationMatch {
+  name: string;
+  cell: string;
+  pos: number;
+  km: number;
+}
+
+export type HarmonicConstituentTuple = [
+  name: string,
+  amplitude: number,
+  phase: number,
+];
+
+export interface StationOffsets {
+  height?: { high: number; low: number };
+  time?: { high: number; low: number };
+}
+
+export interface StationRecord {
+  tz: string;
+  src: string;
+  z0: number;
+  lo: number;
+  hi: number;
+  table?: string;
+  c: HarmonicConstituentTuple[];
+  off?: StationOffsets;
+}
+
+export interface TableEvent {
+  t: number;
+  h: number;
+  high: boolean;
+}
+
+export interface StationTidePayload {
+  station: StationRecord;
+  stationName: string;
+  distanceKm: number;
+  table: TableEvent[] | null;
+}
+
 export interface TidePoint {
   minuteOfDay: number;
   timeLabel: string;
@@ -72,6 +130,10 @@ export interface TideForecast {
   maxHeightMeters: number;
   minWaveMeters: number | null;
   maxWaveMeters: number | null;
+  utcOffsetSeconds?: number;
+  stationName?: string;
+  stationDistanceKm?: number;
+  stationSource?: string;
 }
 
 export interface NightInterval {
