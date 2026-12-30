@@ -297,6 +297,36 @@ describe('stationTide', () => {
       expect(tomorrow?.curvePoints).toHaveLength(145);
     });
 
+    it('computes proportional nowMinuteOfDay on a 23h DST spring-forward day while preserving wall-clock nowTimeLabel', () => {
+      const newYorkPayload: StationTidePayload = {
+        station: {
+          tz: 'America/New_York',
+          src: 'TICON-4',
+          z0: 0.9,
+          lo: 0.0,
+          hi: 2.0,
+          c: [
+            ['M2', 0.55, 240],
+            ['S2', 0.14, 265],
+            ['K1', 0.16, 120],
+          ],
+        },
+        stationName: 'The Battery, NY',
+        distanceKm: 1.5,
+        table: null,
+      };
+
+      // 2026-03-08 is a 23h spring-forward day in America/New_York (05:00Z -> 04:00Z next day).
+      // 07:00Z is 03:00 EDT (2h into a 23h day -> round((2/23) * 1440) = 125).
+      const nowMs = Date.parse('2026-03-08T07:00:00Z');
+      const forecast = buildStationTideForecast(newYorkPayload, null, nowMs, 0);
+
+      expect(forecast).not.toBeNull();
+      expect(forecast?.dateKey).toBe('2026-03-08');
+      expect(forecast?.nowMinuteOfDay).toBe(125);
+      expect(forecast?.nowTimeLabel).toBe('03:00');
+    });
+
     it('overlays waveData onto curve, extremes, and bounds, and nulls them when waveData is null', () => {
       const nowMs = Date.parse('2026-12-30T15:00:00-03:00');
       const waveData = makeWaveData('2026-12-29T00:00:00', 96, -10800, (hour) => {

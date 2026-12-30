@@ -55,7 +55,9 @@ function fetchCached<T>(path: string, parse: (response: Response) => Promise<T>)
       return parse(response);
     })
     .catch((error: unknown) => {
-      cache.delete(path);
+      if (cache.get(path) === request) {
+        cache.delete(path);
+      }
       throw error;
     });
 

@@ -481,13 +481,23 @@ export function buildStationTideForecast(
   const targetClock = getLocalClock(dayStartMs + 12 * MS_PER_HOUR, station.tz);
   const displayDateLabel = getDisplayDateFormatter(station.tz).format(new Date(dayStartMs + 12 * MS_PER_HOUR));
   const nowClock = getLocalClock(nowMs, station.tz);
+  const nowMinuteOfDay =
+    dayOffset === 0
+      ? Math.max(
+          0,
+          Math.min(
+            MINUTES_PER_DAY,
+            Math.round(((nowMs - dayStartMs) / dayDurationMs) * MINUTES_PER_DAY),
+          ),
+        )
+      : nowClock.minuteOfDay;
 
   return {
     dayOffset,
     dateKey: targetClock.dateKey,
     displayDateLabel,
     timezoneAbbreviation,
-    nowMinuteOfDay: nowClock.minuteOfDay,
+    nowMinuteOfDay,
     nowTimeLabel: nowClock.timeLabel,
     currentHeightMeters,
     currentWaveMeters,

@@ -142,7 +142,7 @@ export function App() {
             stationActive = false;
             setStationPayload(null);
             setWaveResponse(null);
-            setStatus('inland');
+            setStatus('error');
             return;
           }
           setNowMs(fetchedAt);

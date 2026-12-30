@@ -529,6 +529,10 @@ describe('App', () => {
     render(<App />);
 
     await screen.findByRole('region', { name: 'Current tide' });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
     expect(screen.getByRole('region', { name: "Today's sun and moon times" })).toBeInTheDocument();
     expect(screen.queryByRole('region', { name: /tide turns/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('list')).not.toBeInTheDocument();
