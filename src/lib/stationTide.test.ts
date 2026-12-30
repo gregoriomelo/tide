@@ -72,6 +72,28 @@ describe('stationTide', () => {
       expect(fallEnd).toBe(Date.parse('2026-11-02T05:00:00Z'));
       expect(fallEnd - fallStart).toBe(25 * 3_600_000);
     });
+
+    it('keeps day bounds on the target local date for midnight DST spring-forward (America/Havana)', () => {
+      // America/Havana jumps 2026-03-08 00:00 CST (-05:00) -> 01:00 CDT (-04:00)
+      const [mar7Start, mar7End] = getDayBounds(Date.parse('2026-03-07T17:00:00Z'), 'America/Havana');
+      expect(mar7Start).toBe(Date.parse('2026-03-07T05:00:00Z'));
+      expect(mar7End).toBe(Date.parse('2026-03-08T05:00:00Z'));
+      expect(mar7End - mar7Start).toBe(24 * 3_600_000);
+
+      const [mar8Start, mar8End] = getDayBounds(Date.parse('2026-03-08T17:00:00Z'), 'America/Havana');
+      expect(mar8Start).toBe(Date.parse('2026-03-08T05:00:00Z'));
+      expect(mar8End).toBe(Date.parse('2026-03-09T04:00:00Z'));
+      expect(mar8End - mar8Start).toBe(23 * 3_600_000);
+
+      // Confirm mar8Start formats as 2026-03-08 (not 2026-03-07 23:00 CST)
+      const localDate = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'America/Havana',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).format(new Date(mar8Start));
+      expect(localDate).toBe('2026-03-08');
+    });
   });
 
   describe('buildStationTideForecast (Rio de Janeiro parity)', () => {
@@ -200,6 +222,44 @@ describe('stationTide', () => {
         expect(secFirstHigh.minuteOfDay - baseFirstHigh.minuteOfDay).toBe(15);
         expect(secFirstHigh.heightMeters).toBeCloseTo(baseFirstHigh.heightMeters * 1.1, 2);
       }
+    });
+
+    it('sorts secondary-station extremes chronologically and picks the right nextTurn with asymmetric time offsets', () => {
+      const asymmetricPayload: StationTidePayload = {
+        station: {
+          tz: 'America/Sao_Paulo',
+          src: 'TICON-4',
+          z0: rioStation.z0,
+          lo: rioStation.lo,
+          hi: rioStation.hi,
+          c: rioStation.c,
+          off: {
+            height: { high: 1.0, low: 1.0, type: 'ratio' },
+            time: { high: -388, low: -661 },
+          },
+        },
+        stationName: 'Asymmetric Secondary Port',
+        distanceKm: 12,
+        table: null,
+      };
+
+      const nowMs = Date.parse('2026-12-30T10:00:00-03:00');
+      const forecast = buildStationTideForecast(asymmetricPayload, null, nowMs, 0);
+
+      expect(forecast).not.toBeNull();
+      if (!forecast) return;
+
+      expect(forecast.extremes.length).toBeGreaterThanOrEqual(4);
+      for (let i = 1; i < forecast.extremes.length; i += 1) {
+        const prev = forecast.extremes[i - 1];
+        const curr = forecast.extremes[i];
+        expect(curr && prev && curr.minuteOfDay >= prev.minuteOfDay).toBe(true);
+      }
+
+      const expectedNext = forecast.extremes.find((e) => e.minutesFromNow > 15);
+      expect(expectedNext).toBeDefined();
+      expect(forecast.nextTurn?.timeLabel).toBe(expectedNext?.timeLabel);
+      expect(forecast.nextTurn?.type).toBe(expectedNext?.type);
     });
 
     it('handles DST transition day and tomorrow across Australia/Sydney', () => {

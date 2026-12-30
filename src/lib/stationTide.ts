@@ -138,8 +138,11 @@ export function zoneOffsetMinutes(ms: number, timeZone: string): number {
 
 function localMidnightToUtcMs(year: number, month: number, day: number, timeZone: string): number {
   const naive = Date.UTC(year, month - 1, day);
+  const target = new Date(naive);
+  const targetDateKey = `${target.getUTCFullYear()}-${pad2(target.getUTCMonth() + 1)}-${pad2(target.getUTCDate())}`;
   const firstGuess = naive - zoneOffsetMinutes(naive, timeZone) * MS_PER_MINUTE;
-  return naive - zoneOffsetMinutes(firstGuess, timeZone) * MS_PER_MINUTE;
+  const candidate = naive - zoneOffsetMinutes(firstGuess, timeZone) * MS_PER_MINUTE;
+  return getLocalClock(candidate, timeZone).dateKey < targetDateKey ? firstGuess : candidate;
 }
 
 /**
@@ -371,11 +374,13 @@ export function buildStationTideForecast(
       end: new Date(toMs),
       offsets: station.off,
     });
-    events = rawExtremes.map((extreme) => ({
-      t: Math.round(extreme.time.getTime() / MS_PER_MINUTE) * MS_PER_MINUTE,
-      h: extreme.level,
-      high: extreme.high,
-    }));
+    events = rawExtremes
+      .map((extreme) => ({
+        t: Math.round(extreme.time.getTime() / MS_PER_MINUTE) * MS_PER_MINUTE,
+        h: extreme.level,
+        high: extreme.high,
+      }))
+      .sort((a, b) => a.t - b.t);
 
     const timelineStartMs = dayStartMs - 10 * MS_PER_MINUTE;
     const timelineEndMs = dayEndMs + 10 * MS_PER_MINUTE;
