@@ -44,8 +44,8 @@ export function CelestialIcon({ kind, className }: CelestialIconProps) {
   return (
     <svg
       className={className}
-      width="13"
-      height="13"
+      width="18"
+      height="18"
       viewBox="-9 -9 18 18"
       fill="none"
       stroke="currentColor"

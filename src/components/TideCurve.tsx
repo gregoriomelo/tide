@@ -20,7 +20,7 @@ export interface TideCurveProps {
 }
 
 export const SVG_WIDTH = 560;
-const SVG_HEIGHT = 292;
+const SVG_HEIGHT = 308;
 export const PLOT_LEFT = 16;
 export const PLOT_RIGHT = 544;
 const PLOT_WIDTH = PLOT_RIGHT - PLOT_LEFT;
@@ -28,11 +28,12 @@ const PLOT_TOP = 76;
 const PLOT_BOTTOM = 178;
 const PLOT_HEIGHT = PLOT_BOTTOM - PLOT_TOP;
 const BASELINE_Y = 236;
-const CELESTIAL_ICON_Y = 251;
-const CELESTIAL_MIN_GAP = 22;
-const CELESTIAL_MIN_X = PLOT_LEFT + 10;
-const CELESTIAL_MAX_X = PLOT_RIGHT - 10;
-const AXIS_Y = 280;
+const CELESTIAL_ICON_Y = 259;
+const CELESTIAL_ICON_SCALE = 1.65;
+const CELESTIAL_MIN_GAP = 34;
+const CELESTIAL_MIN_X = PLOT_LEFT + 14;
+const CELESTIAL_MAX_X = PLOT_RIGHT - 14;
+const AXIS_Y = 294;
 const HAIRLINE_TOP_Y = 26;
 export const MINUTES_PER_DAY = 1440;
 export const MAX_SEGMENT_GAP_MINUTES = 20;
@@ -648,7 +649,7 @@ export function TideCurve({
                   />
                   <g
                     className="tide-curve-celestial-marker"
-                    transform={`translate(${formatCoord(marker.iconX)}, ${CELESTIAL_ICON_Y})`}
+                    transform={`translate(${formatCoord(marker.iconX)}, ${CELESTIAL_ICON_Y}) scale(${CELESTIAL_ICON_SCALE})`}
                   >
                     <CelestialGlyph kind={marker.kind} />
                   </g>
