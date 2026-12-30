@@ -1,4 +1,4 @@
-import type { GeocodingResult, MarineApiResponse } from '../types/tide';
+import type { GeocodingResult, MarineApiResponse, WaveApiResponse } from '../types/tide';
 
 const MARINE_API_URL = 'https://marine-api.open-meteo.com/v1/marine';
 const GEOCODING_API_URL = 'https://geocoding-api.open-meteo.com/v1/search';
@@ -58,6 +58,31 @@ export async function fetchMarineData(
   }
 
   return (await response.json()) as MarineApiResponse;
+}
+
+/**
+ * Fetches hourly wave height data from Open-Meteo Marine API.
+ */
+export async function fetchWaveData(
+  latitude: number,
+  longitude: number,
+  signal?: AbortSignal,
+): Promise<WaveApiResponse> {
+  const url = new URL(MARINE_API_URL);
+  url.searchParams.set('latitude', String(latitude));
+  url.searchParams.set('longitude', String(longitude));
+  url.searchParams.set('hourly', 'wave_height');
+  url.searchParams.set('cell_selection', 'sea');
+  url.searchParams.set('timezone', 'auto');
+  url.searchParams.set('past_days', '1');
+  url.searchParams.set('forecast_days', '3');
+
+  const response = await fetch(url.toString(), { signal });
+  if (!response.ok) {
+    throw new Error(`Wave API request failed (${response.status})`);
+  }
+
+  return (await response.json()) as WaveApiResponse;
 }
 
 /**

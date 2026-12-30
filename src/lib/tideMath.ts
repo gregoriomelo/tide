@@ -151,11 +151,10 @@ export function formatHeight(meters: number, unit: Unit): string {
   const decimals = unit === 'ft' ? 1 : 2;
   const rounded = Number(value.toFixed(decimals));
   const absFormatted = Math.abs(rounded).toFixed(decimals);
-  if (rounded === 0) {
-    return `${absFormatted} ${unit}`;
+  if (rounded < 0) {
+    return `${UNICODE_MINUS}${absFormatted} ${unit}`;
   }
-  const sign = rounded > 0 ? '+' : UNICODE_MINUS;
-  return `${sign}${absFormatted} ${unit}`;
+  return `${absFormatted} ${unit}`;
 }
 
 export function formatWave(meters: number, unit: Unit): string {

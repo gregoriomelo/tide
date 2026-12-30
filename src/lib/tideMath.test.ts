@@ -146,17 +146,18 @@ describe('interpolateWave', () => {
 });
 
 describe('formatHeight', () => {
-  it('formats signed heights in meters with Unicode minus and 2 decimals', () => {
-    expect(formatHeight(0.42, 'm')).toBe('+0.42 m');
-    expect(formatHeight(-0.18, 'm')).toBe('\u22120.18 m');
+  it('formats chart-datum heights in meters without leading plus and with Unicode minus', () => {
+    expect(formatHeight(1.3, 'm')).toBe('1.30 m');
+    expect(formatHeight(0.2, 'm')).toBe('0.20 m');
     expect(formatHeight(0, 'm')).toBe('0.00 m');
     expect(formatHeight(-0.001, 'm')).toBe('0.00 m');
+    expect(formatHeight(-0.05, 'm')).toBe('\u22120.05 m');
   });
 
-  it('formats signed heights in feet using 3.28084 and 1 decimal', () => {
-    expect(formatHeight(0.42672, 'ft')).toBe('+1.4 ft');
-    expect(formatHeight(-0.18, 'ft')).toBe('\u22120.6 ft');
+  it('formats chart-datum heights in feet using 3.28084 and 1 decimal without leading plus', () => {
+    expect(formatHeight(1.3, 'ft')).toBe('4.3 ft');
     expect(formatHeight(0, 'ft')).toBe('0.0 ft');
+    expect(formatHeight(-0.05, 'ft')).toBe('\u22120.2 ft');
   });
 });
 

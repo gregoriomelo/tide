@@ -67,7 +67,7 @@ export type HarmonicConstituentTuple = [
 ];
 
 export interface StationOffsets {
-  height?: { high: number; low: number };
+  height?: { high: number; low: number; type?: 'fixed' | 'ratio' };
   time?: { high: number; low: number };
 }
 

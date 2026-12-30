@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { MarineApiResponse } from '../types/tide';
+import type { MarineApiResponse, WaveApiResponse } from '../types/tide';
 import {
   fetchMarineData,
+  fetchWaveData,
   formatCoordinates,
   getCurrentPosition,
   reverseGeocode,
@@ -77,6 +78,48 @@ describe('api', () => {
       await expect(fetchMarineData(-22.91, -43.17, controller.signal)).rejects.toMatchObject({
         name: 'AbortError',
       });
+    });
+  });
+
+  describe('fetchWaveData', () => {
+    it('requests Open-Meteo marine endpoint for wave_height only with required params and signal', async () => {
+      const sampleWaveResponse: WaveApiResponse = {
+        utc_offset_seconds: -10800,
+        hourly: {
+          time: ['2026-12-30T00:00', '2026-12-30T01:00'],
+          wave_height: [0.8, 0.9],
+        },
+      };
+      const controller = new AbortController();
+      fetchMock.mockResolvedValueOnce(
+        new Response(JSON.stringify(sampleWaveResponse), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+
+      const data = await fetchWaveData(-22.91, -43.17, controller.signal);
+
+      expect(data).toEqual(sampleWaveResponse);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      const [rawUrl, init] = fetchMock.mock.calls[0] ?? [];
+      const url = new URL(String(rawUrl));
+      expect(`${url.origin}${url.pathname}`).toBe('https://marine-api.open-meteo.com/v1/marine');
+      expect(url.searchParams.get('latitude')).toBe('-22.91');
+      expect(url.searchParams.get('longitude')).toBe('-43.17');
+      expect(url.searchParams.get('hourly')).toBe('wave_height');
+      expect(url.searchParams.get('cell_selection')).toBe('sea');
+      expect(url.searchParams.get('timezone')).toBe('auto');
+      expect(url.searchParams.get('past_days')).toBe('1');
+      expect(url.searchParams.get('forecast_days')).toBe('3');
+      expect(init?.signal).toBe(controller.signal);
+    });
+
+    it('throws on non-OK HTTP responses', async () => {
+      fetchMock.mockResolvedValueOnce(new Response('Bad Gateway', { status: 502 }));
+
+      await expect(fetchWaveData(-22.91, -43.17)).rejects.toThrow(/502/);
     });
   });
 
