@@ -13,20 +13,22 @@ import { TideCurve } from './components/TideCurve';
 import { TideHero } from './components/TideHero';
 import { WaveCurve } from './components/WaveCurve';
 import {
-  fetchMarineData,
+  fetchWaveData,
   formatCoordinates,
   getCurrentPosition,
   reverseGeocode,
 } from './lib/api';
 import { computeCelestialTimes } from './lib/celestial';
-import { buildTideForecast } from './lib/tideMath';
+import { loadNearestStation } from './lib/stationApi';
+import { buildStationTideForecast } from './lib/stationTide';
 import type {
   DayOffset,
   GeocodingResult,
   LocationTarget,
-  MarineApiResponse,
+  StationTidePayload,
   TidePoint,
   Unit,
+  WaveApiResponse,
 } from './types/tide';
 
 type AppStatus = 'loading' | 'ready' | 'location-unavailable' | 'inland' | 'error';
@@ -82,7 +84,8 @@ export function App() {
   const [unit, setUnit] = useState<Unit>(readStoredUnit);
   const [location, setLocation] = useState<LocationTarget | null>(null);
   const [status, setStatus] = useState<AppStatus>('loading');
-  const [marineResponse, setMarineResponse] = useState<MarineApiResponse | null>(null);
+  const [stationPayload, setStationPayload] = useState<StationTidePayload | null>(null);
+  const [waveResponse, setWaveResponse] = useState<WaveApiResponse | null>(null);
   const [selectedDay, setSelectedDay] = useState<DayOffset>(0);
   const [previewPoint, setPreviewPoint] = useState<TidePoint | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
@@ -101,21 +104,62 @@ export function App() {
     [],
   );
 
-  const applyMarineResponse = useCallback(
-    (data: MarineApiResponse, controller: AbortController) => {
-      if (!isCurrentRequest(controller)) {
-        return;
-      }
-      const fetchedAt = Date.now();
-      const nextForecast = buildTideForecast(data, fetchedAt, 0);
-      if (!nextForecast) {
-        setMarineResponse(null);
-        setStatus('inland');
-        return;
-      }
-      setNowMs(fetchedAt);
-      setMarineResponse(data);
-      setStatus('ready');
+  const startForecastRequests = useCallback(
+    async (latitude: number, longitude: number, controller: AbortController) => {
+      let stationActive = true;
+
+      const wavePromise = fetchWaveData(latitude, longitude, controller.signal)
+        .then((waves) => {
+          if (!isCurrentRequest(controller) || !stationActive) {
+            return;
+          }
+          setWaveResponse(waves);
+        })
+        .catch((error: unknown) => {
+          if (!isCurrentRequest(controller) || isAbortError(error, controller.signal)) {
+            return;
+          }
+          if (stationActive) {
+            setWaveResponse(null);
+          }
+        });
+
+      const stationPromise = loadNearestStation(latitude, longitude, controller.signal)
+        .then((payload) => {
+          if (!isCurrentRequest(controller)) {
+            return;
+          }
+          if (!payload) {
+            stationActive = false;
+            setStationPayload(null);
+            setWaveResponse(null);
+            setStatus('inland');
+            return;
+          }
+          const fetchedAt = Date.now();
+          const nextForecast = buildStationTideForecast(payload, null, fetchedAt, 0);
+          if (!nextForecast) {
+            stationActive = false;
+            setStationPayload(null);
+            setWaveResponse(null);
+            setStatus('inland');
+            return;
+          }
+          setNowMs(fetchedAt);
+          setStationPayload(payload);
+          setStatus('ready');
+        })
+        .catch((error: unknown) => {
+          if (!isCurrentRequest(controller) || isAbortError(error, controller.signal)) {
+            return;
+          }
+          stationActive = false;
+          setStationPayload(null);
+          setWaveResponse(null);
+          setStatus('error');
+        });
+
+      await Promise.all([stationPromise, wavePromise]);
     },
     [isCurrentRequest],
   );
@@ -126,32 +170,21 @@ export function App() {
       setLocation(target);
       setSelectedDay(0);
       setPreviewPoint(null);
-      setMarineResponse(null);
+      setStationPayload(null);
+      setWaveResponse(null);
       setStatus('loading');
 
-      try {
-        const data = await fetchMarineData(
-          target.latitude,
-          target.longitude,
-          controller.signal,
-        );
-        applyMarineResponse(data, controller);
-      } catch (error: unknown) {
-        if (!isCurrentRequest(controller) || isAbortError(error, controller.signal)) {
-          return;
-        }
-        setMarineResponse(null);
-        setStatus('error');
-      }
+      await startForecastRequests(target.latitude, target.longitude, controller);
     },
-    [applyMarineResponse, beginRequest, isCurrentRequest],
+    [beginRequest, startForecastRequests],
   );
 
   const loadCurrentLocation = useCallback(async () => {
     const controller = beginRequest();
     setSelectedDay(0);
     setPreviewPoint(null);
-    setMarineResponse(null);
+    setStationPayload(null);
+    setWaveResponse(null);
     setStatus('loading');
 
     let coords: { latitude: number; longitude: number };
@@ -203,24 +236,10 @@ export function App() {
         // Keep formatted coordinates when reverse geocoding fails.
       });
 
-    const marinePromise = fetchMarineData(
-      coords.latitude,
-      coords.longitude,
-      controller.signal,
-    )
-      .then((data) => {
-        applyMarineResponse(data, controller);
-      })
-      .catch((error: unknown) => {
-        if (!isCurrentRequest(controller) || isAbortError(error, controller.signal)) {
-          return;
-        }
-        setMarineResponse(null);
-        setStatus('error');
-      });
+    const forecastPromise = startForecastRequests(coords.latitude, coords.longitude, controller);
 
-    await Promise.all([reversePromise, marinePromise]);
-  }, [applyMarineResponse, beginRequest, isCurrentRequest]);
+    await Promise.all([reversePromise, forecastPromise]);
+  }, [beginRequest, isCurrentRequest, startForecastRequests]);
 
   useEffect(() => {
     void loadCurrentLocation();
@@ -237,7 +256,7 @@ export function App() {
   }, [status, focusTick]);
 
   useEffect(() => {
-    if (status !== 'ready' || !marineResponse) {
+    if (status !== 'ready' || !stationPayload) {
       return;
     }
     const timerId = window.setInterval(() => {
@@ -246,33 +265,51 @@ export function App() {
     return () => {
       window.clearInterval(timerId);
     };
-  }, [status, marineResponse]);
+  }, [status, stationPayload]);
 
   const todayForecast = useMemo(
-    () => (marineResponse ? buildTideForecast(marineResponse, nowMs, 0) : null),
-    [marineResponse, nowMs],
+    () =>
+      stationPayload ? buildStationTideForecast(stationPayload, waveResponse, nowMs, 0) : null,
+    [nowMs, stationPayload, waveResponse],
   );
 
   const tomorrowForecast = useMemo(
-    () => (marineResponse ? buildTideForecast(marineResponse, nowMs, 1) : null),
-    [marineResponse, nowMs],
+    () =>
+      stationPayload ? buildStationTideForecast(stationPayload, waveResponse, nowMs, 1) : null,
+    [nowMs, stationPayload, waveResponse],
   );
 
   const hasTomorrow = tomorrowForecast !== null;
   const effectiveDay: DayOffset = selectedDay === 1 && tomorrowForecast ? 1 : 0;
   const forecast = effectiveDay === 1 ? tomorrowForecast : todayForecast;
+  const locationLat = location?.latitude;
+  const locationLon = location?.longitude;
+  const forecastDateKey = forecast?.dateKey;
+  const forecastUtcOffsetSeconds = forecast?.utcOffsetSeconds;
   const celestial = useMemo(
     () =>
-      forecast && marineResponse && location
+      locationLat !== undefined &&
+      locationLon !== undefined &&
+      forecastDateKey !== undefined &&
+      forecastUtcOffsetSeconds !== undefined
         ? computeCelestialTimes(
-            location.latitude,
-            location.longitude,
-            forecast.dateKey,
-            marineResponse.utc_offset_seconds,
+            locationLat,
+            locationLon,
+            forecastDateKey,
+            forecastUtcOffsetSeconds,
           )
         : null,
-    [forecast, location, marineResponse],
+    [forecastDateKey, forecastUtcOffsetSeconds, locationLat, locationLon],
   );
+  const footnote = useMemo(() => {
+    if (status === 'ready' && forecast && forecast.stationName) {
+      const roundedKm = Math.round(forecast.stationDistanceKm ?? 0);
+      const distanceLabel = roundedKm === 0 ? '<1 km' : `${roundedKm} km`;
+      const source = forecast.stationSource ? ` · ${forecast.stationSource}` : '';
+      return `${forecast.stationName} (${distanceLabel})${source} · Chart datum · Not for navigation`;
+    }
+    return 'Chart datum · Marinha do Brasil & Neaps · Not for navigation';
+  }, [forecast, status]);
   const effectivePreviewPoint = selectedDay === 1 && !hasTomorrow ? null : previewPoint;
 
   useEffect(() => {
@@ -466,9 +503,7 @@ export function App() {
         {status === 'ready' && !forecast ? <ErrorNotice onRetry={handleRetry} /> : null}
       </main>
 
-      <footer className="app-footnote">
-        Mean sea level · Open-Meteo Marine · Not for navigation
-      </footer>
+      <footer className="app-footnote">{footnote}</footer>
     </div>
   );
 }

@@ -1,7 +1,12 @@
 import { act, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { GeocodingResult, MarineApiResponse } from './types/tide';
+import type {
+  GeocodingResult,
+  StationTidePayload,
+  TableEvent,
+  WaveApiResponse,
+} from './types/tide';
 
 const mockGetCurrentPosition = vi.fn<
   (timeoutMs?: number) => Promise<{ latitude: number; longitude: number }>
@@ -9,11 +14,18 @@ const mockGetCurrentPosition = vi.fn<
 const mockReverseGeocode = vi.fn<
   (latitude: number, longitude: number, signal?: AbortSignal) => Promise<string>
 >();
-const mockFetchMarineData = vi.fn<
-  (latitude: number, longitude: number, signal?: AbortSignal) => Promise<MarineApiResponse>
+const mockFetchWaveData = vi.fn<
+  (latitude: number, longitude: number, signal?: AbortSignal) => Promise<WaveApiResponse>
 >();
 const mockSearchCities = vi.fn<
   (query: string, signal?: AbortSignal) => Promise<GeocodingResult[]>
+>();
+const mockLoadNearestStation = vi.fn<
+  (
+    latitude: number,
+    longitude: number,
+    signal?: AbortSignal,
+  ) => Promise<StationTidePayload | null>
 >();
 
 vi.mock('./lib/api', async () => {
@@ -23,56 +35,84 @@ vi.mock('./lib/api', async () => {
     getCurrentPosition: (timeoutMs?: number) => mockGetCurrentPosition(timeoutMs),
     reverseGeocode: (latitude: number, longitude: number, signal?: AbortSignal) =>
       mockReverseGeocode(latitude, longitude, signal),
-    fetchMarineData: (latitude: number, longitude: number, signal?: AbortSignal) =>
-      mockFetchMarineData(latitude, longitude, signal),
+    fetchWaveData: (latitude: number, longitude: number, signal?: AbortSignal) =>
+      mockFetchWaveData(latitude, longitude, signal),
     searchCities: (query: string, signal?: AbortSignal) => mockSearchCities(query, signal),
+  };
+});
+
+vi.mock('./lib/stationApi', async () => {
+  const actual = await vi.importActual<typeof import('./lib/stationApi')>('./lib/stationApi');
+  return {
+    ...actual,
+    loadNearestStation: (latitude: number, longitude: number, signal?: AbortSignal) =>
+      mockLoadNearestStation(latitude, longitude, signal),
   };
 });
 
 import { App } from './App';
 
-function createMarineResponse(options?: {
-  amplitude?: number;
+function createStationPayload(options?: {
+  highMeters?: number;
+  lowMeters?: number;
+  stationName?: string;
+  distanceKm?: number;
+  source?: string;
+  timeZone?: string;
+  table?: TableEvent[] | null;
+}): StationTidePayload {
+  const highMeters = options?.highMeters ?? 1.3;
+  const lowMeters = options?.lowMeters ?? 0.2;
+  const dates = ['2026-12-25', '2026-12-26', '2026-12-27', '2026-12-28', '2026-12-29'];
+  const defaultTable: TableEvent[] = [];
+
+  // Repeating High at 01:00 / 13:00 and Low at 07:00 / 19:00 UTC.
+  for (const date of dates) {
+    defaultTable.push(
+      { t: Date.parse(`${date}T01:00:00Z`), h: highMeters, high: true },
+      { t: Date.parse(`${date}T07:00:00Z`), h: lowMeters, high: false },
+      { t: Date.parse(`${date}T13:00:00Z`), h: highMeters, high: true },
+      { t: Date.parse(`${date}T19:00:00Z`), h: lowMeters, high: false },
+    );
+  }
+
+  return {
+    station: {
+      tz: options?.timeZone ?? 'UTC',
+      src: options?.source ?? 'Marinha do Brasil',
+      z0: (highMeters + lowMeters) / 2,
+      lo: lowMeters,
+      hi: highMeters,
+      c: [],
+    },
+    stationName: options?.stationName ?? 'Ilha Fiscal, RJ',
+    distanceKm: options?.distanceKm ?? 0.4,
+    table: options?.table === undefined ? defaultTable : options.table,
+  };
+}
+
+function createWaveResponse(options?: {
   waveHeight?: number | null;
   waveHeights?: (hour: number, dayIndex: number) => number | null;
-  allNullHeights?: boolean;
-  latitude?: number;
-  longitude?: number;
-}): MarineApiResponse {
-  const amplitude = options?.amplitude ?? 1.0;
+}): WaveApiResponse {
   const waveHeight = options?.waveHeight === undefined ? 0.8 : options.waveHeight;
   const waveHeights = options?.waveHeights;
-  const allNullHeights = options?.allNullHeights ?? false;
-
-  // 96 hours covering past_days=1 (2026-12-25) + forecast_days=3 (2026-12-26..2026-12-28).
   const dates = ['2026-12-25', '2026-12-26', '2026-12-27', '2026-12-28'];
   const time: string[] = [];
-  const seaLevel: (number | null)[] = [];
   const waves: (number | null)[] = [];
 
   for (let dayIndex = 0; dayIndex < dates.length; dayIndex += 1) {
     const date = dates[dayIndex];
     for (let hour = 0; hour < 24; hour += 1) {
       time.push(`${date}T${String(hour).padStart(2, '0')}:00`);
-      if (allNullHeights) {
-        seaLevel.push(null);
-      } else {
-        const value = amplitude * Math.cos(((hour - 1) / 12) * 2 * Math.PI);
-        seaLevel.push(Number(value.toFixed(3)));
-      }
       waves.push(waveHeights ? waveHeights(hour, dayIndex) : waveHeight);
     }
   }
 
   return {
-    latitude: options?.latitude ?? -22.91,
-    longitude: options?.longitude ?? -43.17,
     utc_offset_seconds: 0,
-    timezone: 'UTC',
-    timezone_abbreviation: 'UTC',
     hourly: {
       time,
-      sea_level_height_msl: seaLevel,
       wave_height: waves,
     },
   };
@@ -128,10 +168,19 @@ describe('App', () => {
     vi.useRealTimers();
   });
 
-  it('loads current location on mount and renders hero, curve with night shading, waves, celestial strip, and footnote', async () => {
+  it('loads current location on mount and renders hero, chart-datum curve with night shading, waves, celestial strip, and station footnote', async () => {
     mockGetCurrentPosition.mockResolvedValue({ latitude: -22.9068, longitude: -43.1729 });
     mockReverseGeocode.mockResolvedValue('Rio de Janeiro, BR');
-    mockFetchMarineData.mockResolvedValue(createMarineResponse({ amplitude: 1.0, waveHeight: 0.8 }));
+    mockLoadNearestStation.mockResolvedValue(
+      createStationPayload({
+        highMeters: 1.3,
+        lowMeters: 0.2,
+        stationName: 'Ilha Fiscal, RJ',
+        distanceKm: 0.4,
+        source: 'Marinha do Brasil',
+      }),
+    );
+    mockFetchWaveData.mockResolvedValue(createWaveResponse({ waveHeight: 0.8 }));
 
     render(<App />);
 
@@ -147,7 +196,12 @@ describe('App', () => {
       -43.1729,
       expect.any(AbortSignal),
     );
-    expect(mockFetchMarineData).toHaveBeenCalledWith(
+    expect(mockLoadNearestStation).toHaveBeenCalledWith(
+      -22.9068,
+      -43.1729,
+      expect.any(AbortSignal),
+    );
+    expect(mockFetchWaveData).toHaveBeenCalledWith(
       -22.9068,
       -43.1729,
       expect.any(AbortSignal),
@@ -155,11 +209,13 @@ describe('App', () => {
 
     const hero = await screen.findByRole('region', { name: 'Current tide' });
     expect(within(hero).getByText('Rising')).toBeInTheDocument();
+    expect(within(hero).getByText('0.47 m')).toBeInTheDocument();
     expect(within(hero).getByText(/TIDE NOW · 09:00 UTC/)).toBeInTheDocument();
 
     const tideSvg = screen.getByRole('img', { name: /24-hour tide curve/i });
-    expect(within(tideSvg).getAllByText('+1.00 m')).toHaveLength(2);
-    expect(within(tideSvg).getAllByText('\u22121.00 m')).toHaveLength(2);
+    expect(within(tideSvg).getAllByText('1.30 m')).toHaveLength(2);
+    expect(within(tideSvg).getAllByText('0.20 m')).toHaveLength(2);
+    expect(within(tideSvg).queryByText('+1.30 m')).not.toBeInTheDocument();
     expect(within(tideSvg).getByText('01:00')).toBeInTheDocument();
     expect(within(tideSvg).getByText('07:00')).toBeInTheDocument();
     expect(within(tideSvg).getByText('13:00')).toBeInTheDocument();
@@ -186,26 +242,31 @@ describe('App', () => {
     expect(within(celestial).getByText('No moonrise')).toBeInTheDocument();
 
     expect(
-      screen.getByText('Mean sea level · Open-Meteo Marine · Not for navigation'),
+      screen.getByText('Ilha Fiscal, RJ (<1 km) · Marinha do Brasil · Chart datum · Not for navigation'),
     ).toBeInTheDocument();
   });
 
-  it('shows LocationPrompt, focuses the city input, and loads a quick-pick city when geolocation is denied', async () => {
+  it('shows LocationPrompt, focuses the city input, shows generic footer, and loads a quick-pick city with rounded km footnote when geolocation is denied', async () => {
     const user = userEvent.setup();
     mockGetCurrentPosition.mockRejectedValue(new Error('Permission denied'));
-    mockFetchMarineData.mockResolvedValue(
-      createMarineResponse({
-        amplitude: 1.2,
-        waveHeight: 0.6,
-        latitude: -27.5954,
-        longitude: -48.548,
+    mockLoadNearestStation.mockResolvedValue(
+      createStationPayload({
+        highMeters: 1.4,
+        lowMeters: 0.2,
+        stationName: 'Florianópolis, SC',
+        distanceKm: 12.4,
+        source: 'Marinha do Brasil',
       }),
     );
+    mockFetchWaveData.mockResolvedValue(createWaveResponse({ waveHeight: 0.6 }));
 
     render(<App />);
 
     expect(
       await screen.findByText('Allow location or enter a coastal city'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('Chart datum · Marinha do Brasil & Neaps · Not for navigation'),
     ).toBeInTheDocument();
 
     const cityInput = screen.getByRole('combobox', { name: 'Enter a coastal city' });
@@ -218,7 +279,12 @@ describe('App', () => {
     await waitFor(() => {
       expect(cityInput).toHaveValue('Florianópolis');
     });
-    expect(mockFetchMarineData).toHaveBeenCalledWith(
+    expect(mockLoadNearestStation).toHaveBeenCalledWith(
+      -27.5954,
+      -48.548,
+      expect.any(AbortSignal),
+    );
+    expect(mockFetchWaveData).toHaveBeenCalledWith(
       -27.5954,
       -48.548,
       expect.any(AbortSignal),
@@ -227,12 +293,17 @@ describe('App', () => {
     const hero = await screen.findByRole('region', { name: 'Current tide' });
     expect(within(hero).getByText('Rising')).toBeInTheDocument();
     expect(screen.getByRole('img', { name: /24-hour tide curve/i })).toBeInTheDocument();
+    expect(
+      screen.getByText('Florianópolis, SC (12 km) · Marinha do Brasil · Chart datum · Not for navigation'),
+    ).toBeInTheDocument();
   });
 
-  it('switches cities via search dropdown and aborts in-flight previous marine requests', async () => {
+  it('switches cities via search dropdown and aborts in-flight previous station and wave requests', async () => {
     const user = userEvent.setup();
-    const firstMarine = createDeferred<MarineApiResponse>();
-    let firstSignal: AbortSignal | undefined;
+    const firstStation = createDeferred<StationTidePayload | null>();
+    const firstWaves = createDeferred<WaveApiResponse>();
+    let firstStationSignal: AbortSignal | undefined;
+    let firstWaveSignal: AbortSignal | undefined;
 
     mockGetCurrentPosition.mockRejectedValue(new Error('Permission denied'));
     mockSearchCities.mockImplementation(async (query) => {
@@ -261,14 +332,28 @@ describe('App', () => {
       ];
     });
 
-    mockFetchMarineData.mockImplementation((lat, _lon, signal) => {
+    mockLoadNearestStation.mockImplementation((lat, _lon, signal) => {
       if (Math.abs(lat - 38.7223) < 0.01) {
-        firstSignal = signal;
-        return firstMarine.promise;
+        firstStationSignal = signal;
+        return firstStation.promise;
       }
       return Promise.resolve(
-        createMarineResponse({ amplitude: 2.0, waveHeight: 1.1, latitude: lat }),
+        createStationPayload({
+          highMeters: 1.8,
+          lowMeters: 0.2,
+          stationName: 'Fort Denison',
+          distanceKm: 2.1,
+          source: 'Neaps',
+        }),
       );
+    });
+
+    mockFetchWaveData.mockImplementation((lat, _lon, signal) => {
+      if (Math.abs(lat - 38.7223) < 0.01) {
+        firstWaveSignal = signal;
+        return firstWaves.promise;
+      }
+      return Promise.resolve(createWaveResponse({ waveHeight: 1.1 }));
     });
 
     render(<App />);
@@ -281,9 +366,11 @@ describe('App', () => {
     await user.click(lisbonOption);
 
     await waitFor(() => {
-      expect(mockFetchMarineData).toHaveBeenCalledTimes(1);
+      expect(mockLoadNearestStation).toHaveBeenCalledTimes(1);
+      expect(mockFetchWaveData).toHaveBeenCalledTimes(1);
     });
-    expect(firstSignal?.aborted).toBe(false);
+    expect(firstStationSignal?.aborted).toBe(false);
+    expect(firstWaveSignal?.aborted).toBe(false);
 
     await user.click(cityInput);
     await user.clear(cityInput);
@@ -292,35 +379,51 @@ describe('App', () => {
     await user.click(sydneyOption);
 
     await waitFor(() => {
-      expect(firstSignal?.aborted).toBe(true);
+      expect(firstStationSignal?.aborted).toBe(true);
+      expect(firstWaveSignal?.aborted).toBe(true);
       expect(cityInput).toHaveValue('Sydney');
     });
 
     const hero = await screen.findByRole('region', { name: 'Current tide' });
-    expect(within(hero).getByText('\u22121.00 m')).toBeInTheDocument();
+    expect(within(hero).getByText('0.60 m')).toBeInTheDocument();
 
-    // Resolving the aborted stale response must not overwrite Sydney's forecast.
+    // Resolving aborted stale station and wave responses must not overwrite Sydney's forecast.
     await act(async () => {
-      firstMarine.resolve(createMarineResponse({ amplitude: 0.4, waveHeight: 0.2 }));
-      await firstMarine.promise;
+      firstStation.resolve(
+        createStationPayload({
+          highMeters: 0.9,
+          lowMeters: 0.1,
+          stationName: 'Cascais',
+          distanceKm: 5,
+          source: 'Neaps',
+        }),
+      );
+      firstWaves.resolve(createWaveResponse({ waveHeight: 3.4 }));
+      await Promise.all([firstStation.promise, firstWaves.promise]);
       await Promise.resolve();
       await Promise.resolve();
     });
-    expect(within(hero).getByText('\u22121.00 m')).toBeInTheDocument();
-    expect(within(hero).queryByText('\u22120.20 m')).not.toBeInTheDocument();
+    expect(within(hero).getByText('0.60 m')).toBeInTheDocument();
+    expect(within(hero).queryByText('0.30 m')).not.toBeInTheDocument();
+    expect(screen.getByText('1.1 m')).toBeInTheDocument();
+    expect(screen.queryByText('3.4 m')).not.toBeInTheDocument();
     expect(cityInput).toHaveValue('Sydney');
   });
 
-  it('renders InlandNotice when sea_level_height_msl is all null while keeping the city bar usable', async () => {
+  it('renders InlandNotice when loadNearestStation returns null while keeping the city bar usable', async () => {
     const user = userEvent.setup();
     mockGetCurrentPosition.mockResolvedValue({ latitude: 40.4168, longitude: -3.7038 });
     mockReverseGeocode.mockResolvedValue('Madrid, ES');
-    mockFetchMarineData.mockResolvedValueOnce(createMarineResponse({ allNullHeights: true }));
+    mockLoadNearestStation.mockResolvedValueOnce(null);
+    mockFetchWaveData.mockResolvedValue(createWaveResponse({ waveHeight: 0.4 }));
 
     render(<App />);
 
     expect(
       await screen.findByText('No coastal tide data for Madrid, ES — try a coastal city nearby.'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('Chart datum · Marinha do Brasil & Neaps · Not for navigation'),
     ).toBeInTheDocument();
 
     const cityInput = await screen.findByRole('combobox', { name: 'Enter a coastal city' });
@@ -339,7 +442,15 @@ describe('App', () => {
         longitude: -9.4215,
       },
     ]);
-    mockFetchMarineData.mockResolvedValueOnce(createMarineResponse({ amplitude: 1.0, waveHeight: 0.7 }));
+    mockLoadNearestStation.mockResolvedValueOnce(
+      createStationPayload({
+        highMeters: 1.3,
+        lowMeters: 0.2,
+        stationName: 'Cascais',
+        distanceKm: 1.2,
+        source: 'Neaps',
+      }),
+    );
 
     await user.click(cityInput);
     await user.clear(cityInput);
@@ -349,10 +460,71 @@ describe('App', () => {
     expect(await screen.findByRole('region', { name: 'Current tide' })).toBeInTheDocument();
   });
 
+  it('renders station tides immediately without blocking on pending waves, then adds WaveCurve when waves resolve', async () => {
+    const deferredWaves = createDeferred<WaveApiResponse>();
+    mockGetCurrentPosition.mockResolvedValue({ latitude: -22.9068, longitude: -43.1729 });
+    mockReverseGeocode.mockResolvedValue('Rio de Janeiro, BR');
+    mockLoadNearestStation.mockResolvedValue(createStationPayload({ highMeters: 1.3, lowMeters: 0.2 }));
+    mockFetchWaveData.mockReturnValue(deferredWaves.promise);
+
+    render(<App />);
+
+    const hero = await screen.findByRole('region', { name: 'Current tide' });
+    expect(within(hero).getByText('0.47 m')).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: "Today's sun and moon times" })).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: /wave height/i })).not.toBeInTheDocument();
+
+    await act(async () => {
+      deferredWaves.resolve(createWaveResponse({ waveHeight: 0.9 }));
+      await deferredWaves.promise;
+    });
+
+    const waveSection = await screen.findByRole('region', { name: "Today's wave height" });
+    expect(within(waveSection).getByText('WAVES')).toBeInTheDocument();
+    expect(within(waveSection).getByText('0.9 m')).toBeInTheDocument();
+  });
+
+  it('omits WaveCurve cleanly and keeps full station tides when fetchWaveData rejects', async () => {
+    mockGetCurrentPosition.mockResolvedValue({ latitude: -22.9068, longitude: -43.1729 });
+    mockReverseGeocode.mockResolvedValue('Rio de Janeiro, BR');
+    mockLoadNearestStation.mockResolvedValue(
+      createStationPayload({
+        highMeters: 1.3,
+        lowMeters: 0.2,
+        stationName: 'Ilha Fiscal, RJ',
+        distanceKm: 0.3,
+        source: 'Marinha do Brasil',
+      }),
+    );
+    mockFetchWaveData.mockRejectedValue(new Error('Open-Meteo rate limit (429)'));
+
+    render(<App />);
+
+    const hero = await screen.findByRole('region', { name: 'Current tide' });
+    expect(within(hero).getByText('0.47 m')).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: "Today's sun and moon times" })).toBeInTheDocument();
+    expect(
+      screen.getByText('Ilha Fiscal, RJ (<1 km) · Marinha do Brasil · Chart datum · Not for navigation'),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Couldn't reach tide forecast.")).not.toBeInTheDocument();
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(screen.queryByRole('region', { name: /wave height/i })).not.toBeInTheDocument();
+    const text = document.body.textContent ?? '';
+    expect(text).not.toMatch(/waves/i);
+    expect(text).not.toMatch(/\bnull\b/i);
+    expect(text).not.toMatch(/\bNaN\b/);
+  });
+
   it('omits wave height text cleanly when wave_height is all null', async () => {
     mockGetCurrentPosition.mockResolvedValue({ latitude: 34.0195, longitude: -118.4912 });
     mockReverseGeocode.mockResolvedValue('Santa Monica, US');
-    mockFetchMarineData.mockResolvedValue(createMarineResponse({ amplitude: 1.0, waveHeight: null }));
+    mockLoadNearestStation.mockResolvedValue(createStationPayload({ highMeters: 1.3, lowMeters: 0.2 }));
+    mockFetchWaveData.mockResolvedValue(createWaveResponse({ waveHeight: null }));
 
     render(<App />);
 
@@ -368,50 +540,55 @@ describe('App', () => {
     expect(text).not.toMatch(/\bNaN\b/);
   });
 
-  it('switches displayed tide and wave values to feet and persists ft in localStorage', async () => {
+  it('switches displayed chart-datum tide and wave values to feet and persists ft in localStorage', async () => {
     const user = userEvent.setup();
     mockGetCurrentPosition.mockResolvedValue({ latitude: -22.9068, longitude: -43.1729 });
     mockReverseGeocode.mockResolvedValue('Rio de Janeiro, BR');
-    mockFetchMarineData.mockResolvedValue(createMarineResponse({ amplitude: 1.0, waveHeight: 0.8 }));
+    mockLoadNearestStation.mockResolvedValue(createStationPayload({ highMeters: 1.3, lowMeters: 0.2 }));
+    mockFetchWaveData.mockResolvedValue(createWaveResponse({ waveHeight: 0.8 }));
 
     render(<App />);
 
     const hero = await screen.findByRole('region', { name: 'Current tide' });
-    expect(within(hero).getByText('\u22120.50 m')).toBeInTheDocument();
+    expect(within(hero).getByText('0.47 m')).toBeInTheDocument();
     const tideSvg = screen.getByRole('img', { name: /24-hour tide curve/i });
-    expect(within(tideSvg).getAllByText('+1.00 m')).toHaveLength(2);
-    expect(within(tideSvg).getAllByText('\u22121.00 m')).toHaveLength(2);
-    const waveSection = screen.getByRole('region', { name: "Today's wave height" });
+    expect(within(tideSvg).getAllByText('1.30 m')).toHaveLength(2);
+    expect(within(tideSvg).getAllByText('0.20 m')).toHaveLength(2);
+    const waveSection = await screen.findByRole('region', { name: "Today's wave height" });
     expect(within(waveSection).getByText('WAVES')).toBeInTheDocument();
     expect(within(waveSection).getByText('0.8 m')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'ft' }));
 
     expect(window.localStorage.getItem('tide.unit')).toBe('ft');
-    expect(within(hero).getByText('\u22121.6 ft')).toBeInTheDocument();
-    expect(within(tideSvg).getAllByText('+3.3 ft')).toHaveLength(2);
-    expect(within(tideSvg).getAllByText('\u22123.3 ft')).toHaveLength(2);
-    expect(within(tideSvg).queryByText('+1.00 m')).not.toBeInTheDocument();
+    expect(within(hero).getByText('1.6 ft')).toBeInTheDocument();
+    expect(within(tideSvg).getAllByText('4.3 ft')).toHaveLength(2);
+    expect(within(tideSvg).getAllByText('0.7 ft')).toHaveLength(2);
+    expect(within(tideSvg).queryByText('1.30 m')).not.toBeInTheDocument();
     expect(within(waveSection).getByText('2.6 ft')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'ft' })).toHaveAttribute('aria-pressed', 'true');
   });
 
-  it('renders ErrorNotice on non-abort failure and recovers when clicking Try again', async () => {
+  it('renders ErrorNotice on station fetch failure and recovers when clicking Try again', async () => {
     const user = userEvent.setup();
     mockGetCurrentPosition.mockResolvedValue({ latitude: -22.9068, longitude: -43.1729 });
     mockReverseGeocode.mockResolvedValue('Rio de Janeiro, BR');
-    mockFetchMarineData
+    mockLoadNearestStation
       .mockRejectedValueOnce(new Error('Network down'))
-      .mockResolvedValueOnce(createMarineResponse({ amplitude: 1.0, waveHeight: 0.8 }));
+      .mockResolvedValueOnce(createStationPayload({ highMeters: 1.3, lowMeters: 0.2 }));
+    mockFetchWaveData.mockResolvedValue(createWaveResponse({ waveHeight: 0.8 }));
 
     render(<App />);
 
     expect(await screen.findByText("Couldn't reach tide forecast.")).toBeInTheDocument();
+    expect(
+      screen.getByText('Chart datum · Marinha do Brasil & Neaps · Not for navigation'),
+    ).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Try again' }));
 
     expect(await screen.findByRole('region', { name: 'Current tide' })).toBeInTheDocument();
-    expect(mockFetchMarineData).toHaveBeenCalledTimes(2);
+    expect(mockLoadNearestStation).toHaveBeenCalledTimes(2);
   });
 
   it('does not wipe active city search typing when reverseGeocode resolves in the background', async () => {
@@ -420,7 +597,8 @@ describe('App', () => {
 
     mockGetCurrentPosition.mockResolvedValue({ latitude: -22.9068, longitude: -43.1729 });
     mockReverseGeocode.mockReturnValue(deferredReverse.promise);
-    mockFetchMarineData.mockResolvedValue(createMarineResponse({ amplitude: 1.0, waveHeight: 0.8 }));
+    mockLoadNearestStation.mockResolvedValue(createStationPayload({ highMeters: 1.3, lowMeters: 0.2 }));
+    mockFetchWaveData.mockResolvedValue(createWaveResponse({ waveHeight: 0.8 }));
     mockSearchCities.mockResolvedValue([
       {
         id: 101,
@@ -464,7 +642,8 @@ describe('App', () => {
     mockReverseGeocode
       .mockResolvedValueOnce('Rio de Janeiro, BR')
       .mockResolvedValueOnce('Lisbon, PT');
-    mockFetchMarineData.mockResolvedValue(createMarineResponse({ amplitude: 1.0, waveHeight: 0.8 }));
+    mockLoadNearestStation.mockResolvedValue(createStationPayload({ highMeters: 1.3, lowMeters: 0.2 }));
+    mockFetchWaveData.mockResolvedValue(createWaveResponse({ waveHeight: 0.8 }));
     mockSearchCities.mockResolvedValue([]);
 
     render(<App />);
@@ -514,15 +693,17 @@ describe('App', () => {
     await user.type(cityInput, 'Syd{Enter}');
 
     expect(cityInput).toHaveValue('Syd');
-    expect(mockFetchMarineData).not.toHaveBeenCalled();
+    expect(mockLoadNearestStation).not.toHaveBeenCalled();
+    expect(mockFetchWaveData).not.toHaveBeenCalled();
   });
 
   it('renders a non-redundant hero summary when within ±15m before a High tide', async () => {
-    // createMarineResponse uses cos(((hour - 1) / 12) * 2 * pi): High at 13:00, Low at 19:00.
+    // Table has High at 13:00 and Low at 19:00 UTC.
     vi.setSystemTime(new Date('2026-12-26T12:50:00Z'));
     mockGetCurrentPosition.mockResolvedValue({ latitude: -22.9068, longitude: -43.1729 });
     mockReverseGeocode.mockResolvedValue('Rio de Janeiro, BR');
-    mockFetchMarineData.mockResolvedValue(createMarineResponse({ amplitude: 1.0, waveHeight: 0.8 }));
+    mockLoadNearestStation.mockResolvedValue(createStationPayload({ highMeters: 1.3, lowMeters: 0.2 }));
+    mockFetchWaveData.mockResolvedValue(createWaveResponse({ waveHeight: 0.8 }));
 
     render(<App />);
 
@@ -536,7 +717,8 @@ describe('App', () => {
     const user = userEvent.setup();
     mockGetCurrentPosition.mockResolvedValue({ latitude: -22.9068, longitude: -43.1729 });
     mockReverseGeocode.mockResolvedValue('Rio de Janeiro, BR');
-    mockFetchMarineData.mockResolvedValue(createMarineResponse({ amplitude: 1.0, waveHeight: 0.8 }));
+    mockLoadNearestStation.mockResolvedValue(createStationPayload({ highMeters: 1.3, lowMeters: 0.2 }));
+    mockFetchWaveData.mockResolvedValue(createWaveResponse({ waveHeight: 0.8 }));
 
     render(<App />);
 
@@ -606,7 +788,8 @@ describe('App', () => {
   it('switches to Tomorrow on left swipe and back to Today on right swipe on hero and celestial strip', async () => {
     mockGetCurrentPosition.mockResolvedValue({ latitude: -22.9068, longitude: -43.1729 });
     mockReverseGeocode.mockResolvedValue('Rio de Janeiro, BR');
-    mockFetchMarineData.mockResolvedValue(createMarineResponse({ amplitude: 1.0, waveHeight: 0.8 }));
+    mockLoadNearestStation.mockResolvedValue(createStationPayload({ highMeters: 1.3, lowMeters: 0.2 }));
+    mockFetchWaveData.mockResolvedValue(createWaveResponse({ waveHeight: 0.8 }));
 
     render(<App />);
 
@@ -652,13 +835,14 @@ describe('App', () => {
   it('does not switch days when swiping left directly on tide or wave scrub surfaces', async () => {
     mockGetCurrentPosition.mockResolvedValue({ latitude: -22.9068, longitude: -43.1729 });
     mockReverseGeocode.mockResolvedValue('Rio de Janeiro, BR');
-    mockFetchMarineData.mockResolvedValue(createMarineResponse({ amplitude: 1.0, waveHeight: 0.8 }));
+    mockLoadNearestStation.mockResolvedValue(createStationPayload({ highMeters: 1.3, lowMeters: 0.2 }));
+    mockFetchWaveData.mockResolvedValue(createWaveResponse({ waveHeight: 0.8 }));
 
     render(<App />);
 
     await screen.findByRole('region', { name: 'Current tide' });
     const tideSvg = screen.getByRole('img', { name: /24-hour tide curve/i });
-    const waveSvg = screen.getByRole('img', { name: /wave height curve/i });
+    const waveSvg = await screen.findByRole('img', { name: /wave height curve/i });
 
     expect(tideSvg).toHaveAttribute('data-scrub-surface', 'true');
     expect(waveSvg).toHaveAttribute('data-scrub-surface', 'true');
@@ -683,9 +867,9 @@ describe('App', () => {
     const user = userEvent.setup();
     mockGetCurrentPosition.mockResolvedValue({ latitude: -22.9068, longitude: -43.1729 });
     mockReverseGeocode.mockResolvedValue('Rio de Janeiro, BR');
-    mockFetchMarineData.mockResolvedValueOnce(
-      createMarineResponse({
-        amplitude: 1.0,
+    mockLoadNearestStation.mockResolvedValue(createStationPayload({ highMeters: 1.3, lowMeters: 0.2 }));
+    mockFetchWaveData.mockResolvedValueOnce(
+      createWaveResponse({
         waveHeights: (hour) => (hour < 12 ? 0.6 : 1.4),
       }),
     );
@@ -709,9 +893,7 @@ describe('App', () => {
         longitude: -9.4215,
       },
     ]);
-    mockFetchMarineData.mockResolvedValueOnce(
-      createMarineResponse({ amplitude: 1.0, waveHeight: null }),
-    );
+    mockFetchWaveData.mockResolvedValueOnce(createWaveResponse({ waveHeight: null }));
 
     const cityInput = screen.getByRole('combobox', { name: 'Enter a coastal city' });
     await user.click(cityInput);
@@ -741,9 +923,20 @@ describe('App', () => {
         longitude: -9.1393,
       },
     ]);
-    mockFetchMarineData
-      .mockResolvedValueOnce(createMarineResponse({ amplitude: 1.0, waveHeight: 0.8 }))
-      .mockResolvedValueOnce(createMarineResponse({ amplitude: 1.4, waveHeight: 1.1 }));
+    mockLoadNearestStation
+      .mockResolvedValueOnce(createStationPayload({ highMeters: 1.3, lowMeters: 0.2 }))
+      .mockResolvedValueOnce(
+        createStationPayload({
+          highMeters: 1.7,
+          lowMeters: 0.3,
+          stationName: 'Cascais',
+          distanceKm: 25,
+          source: 'Neaps',
+        }),
+      );
+    mockFetchWaveData
+      .mockResolvedValueOnce(createWaveResponse({ waveHeight: 0.8 }))
+      .mockResolvedValueOnce(createWaveResponse({ waveHeight: 1.1 }));
 
     render(<App />);
 
@@ -779,9 +972,9 @@ describe('App', () => {
   it('synchronizes scrubbing across TideHero, TideCurve, and WaveCurve and clears preview on fast tap', async () => {
     mockGetCurrentPosition.mockResolvedValue({ latitude: -22.9068, longitude: -43.1729 });
     mockReverseGeocode.mockResolvedValue('Rio de Janeiro, BR');
-    mockFetchMarineData.mockResolvedValue(
-      createMarineResponse({
-        amplitude: 1.0,
+    mockLoadNearestStation.mockResolvedValue(createStationPayload({ highMeters: 1.3, lowMeters: 0.2 }));
+    mockFetchWaveData.mockResolvedValue(
+      createWaveResponse({
         waveHeights: (hour) => (hour < 12 ? 0.6 : 1.4),
       }),
     );
@@ -791,7 +984,7 @@ describe('App', () => {
     const initialHero = await screen.findByRole('region', { name: 'Current tide' });
     expect(within(initialHero).getByText(/TIDE NOW · 09:00 UTC/)).toBeInTheDocument();
 
-    const waveSvg = screen.getByRole('img', { name: /wave height curve/i });
+    const waveSvg = await screen.findByRole('img', { name: /wave height curve/i });
     vi.spyOn(waveSvg, 'getBoundingClientRect').mockReturnValue({
       left: 0,
       top: 0,
@@ -821,13 +1014,13 @@ describe('App', () => {
       fireEvent(target, event);
     }
 
-    // clientX=302 maps to minuteOfDay=780 (13:00), where cos=1.0 -> +1.00 m and wave=1.4 m.
+    // clientX=302 maps to minuteOfDay=780 (13:00), where High=1.30 m and wave=1.4 m.
     firePointer(waveSvg, 'pointerDown', 1, 302);
     firePointer(waveSvg, 'pointerMove', 1, 302);
 
     const previewHero = screen.getByRole('region', { name: 'Tide preview' });
     expect(within(previewHero).getByText(/AT 13:00 UTC/)).toBeInTheDocument();
-    expect(within(previewHero).getByText('+1.00 m')).toBeInTheDocument();
+    expect(within(previewHero).getByText('1.30 m')).toBeInTheDocument();
     expect(within(previewHero).getByText('~ 1.4 m waves')).toBeInTheDocument();
     expect(document.querySelector('.tide-curve-scrub-line')).toBeInTheDocument();
     expect(document.querySelector('.wave-curve-scrub-line')).toBeInTheDocument();
